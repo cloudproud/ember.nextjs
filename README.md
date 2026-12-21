@@ -22,7 +22,7 @@ A sensor for self-hosted Next.js and Vercel Functions. The package bundles the E
 
 3. Set **server-only** environment variables before starting Next.js, or in your Vercel project settings and redeploy:
 
-   - `EMBER_KEY`: the service's complete `emberkey1_…` connection key. Store it as a secret. The key supplies the platform URL and enrollment credential, not the service name. Use an enrollment-key credential on Vercel.
+   - `EMBER_KEY`: the service's complete `emberkey1_…` connection key. Store it as a secret. The key supplies the edge API URL (default for new keys: `https://edge.lab.ember.cloudproud.io`) and enrollment credential, not the service name. Use an enrollment-key credential on Vercel.
    - `EMBER_SERVICE_NAME`: the Ember service node, e.g. `shop`. Can be omitted when `VERCEL_PROJECT_NAME` already matches the enrolled node.
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
