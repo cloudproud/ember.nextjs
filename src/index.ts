@@ -8,13 +8,13 @@ export { createEmberProcessor, type EmberProcessor }
 const installed = Symbol.for('@cloudproud/ember-nextjs.processor')
 const runtime = globalThis as typeof globalThis & { [installed]?: EmberProcessor }
 
-/** Next.js calls this once per server runtime. Never wait for the collector at startup. */
+/** Only initialize in the Node.js runtime. Enrollment runs in the background. */
 export function register() {
   if (runtime[installed]) return
   const processor = createEmberProcessor()
   if (!processor) return
   registerOTel({
-    serviceName: process.env.EMBER_SERVICE_NAME ?? process.env.VERCEL_PROJECT_NAME ?? 'nextjs',
+    serviceName: processor.service,
     spanProcessors: [processor],
     flushTimeoutMillis: 4500,
   })

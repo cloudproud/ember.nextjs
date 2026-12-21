@@ -1,45 +1,41 @@
 # Ember for Next.js
 
-One server-side package for self-hosted Next.js and Vercel Functions on Node.js 22+. Uses Next.js instrumentation and `@vercel/otel`. No `next.config` plugin, native addon, browser code or Vercel trace drain. Tested against the Next.js 16 App Router. Edge Runtime is not part of this compatibility claim.
+A standalone sensor for Next.js on self-hosted Linux and Vercel Functions. The SDK registers the service, redacts and seals spans in-process, and signs uploads directly to the Ember v1 edge API. No collector, proxy, host agent or Vercel trace drain.
 
 ## Connect
 
-1. Install from the private repository with an account that has read access:
+1. Install in your private service repository with an account that can read this repository:
 
    ```sh
-   npm install github:cloudproud/ember.nextjs#v0.1.0
+   npm install github:cloudproud/ember.nextjs#v0.2.0
    ```
 
-   Git installs run `prepare` to compile TypeScript. If the Vercel builder cannot access the repository, run `npm ci && npm pack` in the SDK checkout and install the resulting tarball from a `vendor/` folder committed to your **private** service repository. No npm registry publication is required.
+   Git installs run `prepare` to compile TypeScript. Linux Node-API binaries ship inside the package; no Rust toolchain is required. If the Vercel builder cannot access the private repository, run `npm ci && npm pack` in this SDK checkout and install the tarball from a `vendor/` folder committed to your **private** service repository.
 
-2. Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives):
+2. In [next.config](https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages), add the SDK to `serverExternalPackages` so Node loads the native binding instead of the bundler treating it as JavaScript:
+
+   ```ts
+   export default {
+     serverExternalPackages: ['@cloudproud/ember-nextjs'],
+   }
+   ```
+
+   Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives):
 
    ```ts
    export { register, onRequestError } from '@cloudproud/ember-nextjs'
    ```
 
-3. Configure the following **server-only** environment variables before starting Next.js, or in your Vercel project's environment settings and redeploy. Never prefix them with `NEXT_PUBLIC_`.
+3. Set **server-only** environment variables before starting Next.js, or in your Vercel project settings and redeploy:
 
-   | Variable | Self-hosted | Vercel |
-   | --- | --- | --- |
-   | `EMBER_COLLECTOR_TOKEN` | Collector's local bearer token, without `Bearer ` | Same, stored as a sensitive variable |
-   | `EMBER_COLLECTOR_URL` | Defaults to the loopback OTLP/HTTP listener on port 4318, path `/v1/traces` | Full HTTPS endpoint, e.g. `https://telemetry.example.com/v1/traces` |
-   | `EMBER_SERVICE_NAME` | Optional service label; defaults to `OTEL_SERVICE_NAME`, `VERCEL_PROJECT_NAME`, then `nextjs` | Same |
+   - `EMBER_KEY`: the service's complete `emberkey1_…` connection key. Store it as a secret. The key supplies the platform URL and enrollment credential, not the service name. Use an enrollment-key credential on Vercel.
+   - `EMBER_SERVICE_NAME`: the Ember service node, e.g. `shop`. Can be omitted when `OTEL_SERVICE_NAME` or, failing that, `VERCEL_PROJECT_NAME` already matches the enrolled node.
 
-Use a separate Ember collector listener and random token per service. The collector's enrollment determines the Ember node, not the label. Only the collector gets the Ember connection key. For example, from an Ember v1 checkout with `edge/collector`, using a newly provisioned `shop` service:
+   Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
-```sh
-make -C edge/collector build
-umask 077
-mkdir -p data/collector
-openssl rand -hex 32 > data/collector/shop.token
-target/release/ember-collector --node shop --key-file /run/secrets/shop.key \
-  --token-file data/collector/shop.token
-```
+4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. Missing or invalid configuration leaves the service running without an active sensor.
 
-Use the contents of `shop.token` as `EMBER_COLLECTOR_TOKEN`. For remote deployments, put an HTTPS reverse proxy you control in front of the collector, forwarding POST and Authorization without redirects or request logging. Never expose the plaintext listener or point the SDK at the Ember platform. The collector hashes and seals the trace before upload.
-
-Send a dynamic request. `getStats()` from the package reports accepted, dropped and queued spans in the current runtime (`undefined` if not registered). Acceptance means the collector queued the spans, not that Ember has stored them. Without configuration the SDK stays inactive. Invalid configuration disables export with a generic warning.
+**Runtime:** Node.js 22+ on Linux x64 or ARM64 with glibc 2.34+ (e.g. Debian Bookworm). Use the Node.js runtime for Vercel routes. No browser, Next.js Edge Runtime, Alpine/musl, Windows or macOS sensor. Static assets served entirely by a CDN do not invoke the sensor.
 
 ## Already using OpenTelemetry?
 
@@ -56,11 +52,11 @@ export function register() {
 }
 ```
 
-Use `ember.stats()` in this mode. If you have an error hook, call Ember's hook alongside it. The standalone setup sends only to Ember; other processors have their own privacy policies and receive the original spans.
+Use `ember.stats()` in this mode. If you have an error hook, call Ember's hook alongside it. Other processors receive the original spans and have their own privacy policies.
 
 ## What gets sent
 
-The SDK projects recorded spans into OTLP/HTTP JSON: trace and parent IDs, timing, status, HTTP method and route template, framework span types, RSC flag when present, client peer and database/RPC operation selectors from existing instrumentation. It does not instrument database drivers itself. Framework errors produce a category span under the active trace, not an exception payload. No bodies, arguments, cookies, headers, raw URLs, SQL text, stack traces or arbitrary span labels are copied. Only put structural labels in route templates, service names and selectors. Never put customer values there.
+The SDK selects trace and parent IDs, timing, status, HTTP method and route template, framework span types, RSC flag when present, client peer and database/RPC operation selectors from recorded spans. It does not instrument database drivers itself. Framework errors produce a category span under the active trace, not an exception payload. No bodies, arguments, cookies, headers, raw URLs, SQL text, stack traces or arbitrary span labels are copied. Only put structural labels in route templates, service names and selectors. Never put customer values there.
 
 To distinguish Server Actions on the same route, wrap the work inside an action with a **static** label. This adds an internal child span, not a separate HTTP route. Without this optional helper, framework spans still work.
 
@@ -73,8 +69,10 @@ export async function saveOrder(form: FormData) {
 }
 ```
 
-The processor queues up to 512 spans plus one batch in flight. It flushes after 500 ms or on provider flush, including Vercel's request `waitUntil` via `@vercel/otel`. Network requests time out after two seconds. Rejections, overload and interrupted functions can drop spans; no disk spool or retries. Ember never waits for delivery on the request path.
+The embedded Rust producer enqueues locally (4 MiB or 8192 items), registers with `/v1/instances`, and posts only signed, sealed batches to `/v1/capture`. No raw fallback on enrollment failure. Retries reuse sealed bytes and the idempotency key. `@vercel/otel` runs the flush hook inside `waitUntil`; it waits up to four seconds for outstanding work without delaying the response. Queue saturation, short-lived functions and shutdown can lose spans. Nothing is spooled to disk.
 
 ## Development
 
-With Node 22.19+ or 24.5+, OpenSSL and tar: `npm ci`, `npm test`, `npm run test:next`. The last command builds and starts a production Next.js fixture using the packed SDK. Set `TEST_COLLECTOR_URL` and `TEST_COLLECTOR_TOKEN` to additionally verify acceptance by a disposable Ember collector. The Vercel test exercises HTTPS and the request-context lifecycle locally, not a hosted deployment.
+Run `npm ci && make test` with Node.js 22+ and tar. Tests exercise enrollment, signature verification, sealed batches, re-enrollment, overload, Vercel's request lifecycle and a packed production Next.js App Router fixture. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
+
+Maintainers: `make native EMBER_DIR=/path/to/ember-v1` rebuilds both packaged addons in Docker from the shared `edge-transport` and `proto` crates (Ember v1 revision `03d785993ce0768d9d68a8e633c6e51b1ba55a3978261e63b672cc17c337e52e`). `make lock` refreshes the native dependency lock when upgrading the shared crates. Rebuild and test before tagging a release.

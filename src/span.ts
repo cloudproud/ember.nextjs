@@ -28,7 +28,7 @@ export function text(key: string, stringValue: string) {
   return { key, value: { stringValue } }
 }
 
-// Project into a new OTLP/JSON span. Never retain the source span: names, events,
+// Project into protobuf JSON. Never retain the source span: names, events,
 // resources, links and arbitrary attributes can all contain customer data.
 export function project(span: ReadableSpan): OtlpSpan {
   const { traceId, spanId, traceFlags } = span.spanContext()
@@ -71,7 +71,9 @@ export function project(span: ReadableSpan): OtlpSpan {
   // OTLP numbers kinds from 1, the JS API from 0. Ember uses the remote
   // parent bits to distinguish inbound requests from nested SERVER spans.
   return {
-    traceId, spanId, parentSpanId: parent?.spanId,
+    traceId: Buffer.from(traceId, 'hex').toString('base64'),
+    spanId: Buffer.from(spanId, 'hex').toString('base64'),
+    parentSpanId: parent && Buffer.from(parent.spanId, 'hex').toString('base64'),
     flags: (traceFlags & 0xff) | (parent ? (parent.isRemote ? 0x300 : 0x100) : 0),
     name, kind: span.kind + 1, attributes,
     startTimeUnixNano: nanos(span.startTime), endTimeUnixNano: nanos(span.endTime),

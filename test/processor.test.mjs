@@ -1,104 +1,59 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
 import { SpanKind } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { createEmberProcessor } from '@cloudproud/ember-nextjs'
+import { edge } from './edge.mjs'
 
-delete process.env.VERCEL
-const token = randomBytes(32).toString('hex')
+process.env.EMBER_SERVICE_NAME = 'shop'
+delete process.env.EMBER_KEY
 
-test('no accidental remote plaintext, connection key, or credentials in URLs', () => {
-  delete process.env.EMBER_COLLECTOR_URL
-  delete process.env.EMBER_COLLECTOR_TOKEN
+test('missing or invalid credentials never block startup or reach diagnostics', t => {
+  const logs = []
+  t.mock.method(console, 'warn', (...args) => logs.push(args.join(' ')))
   assert.equal(createEmberProcessor(), undefined)
-  process.env.EMBER_COLLECTOR_TOKEN = token
-  for (const url of ['http://example.org/v1/traces', 'https://user:pass@example.org', 'not a URL']) {
-    process.env.EMBER_COLLECTOR_URL = url
-    assert.equal(createEmberProcessor(), undefined)
-  }
-  process.env.EMBER_COLLECTOR_URL = 'https://example.org/v1/traces'
-  assert.ok(createEmberProcessor())
-  process.env.EMBER_COLLECTOR_TOKEN = `emberkey1_${token}`
+  process.env.EMBER_KEY = 'emberkey1_private-value'
   assert.equal(createEmberProcessor(), undefined)
+  assert.equal(logs.length, 1)
+  assert.doesNotMatch(logs[0], /private-value/)
 })
 
-async function receiver(t, respond) {
-  const server = createServer(async (req, res) => {
-    let body = ''
-    for await (const chunk of req) body += chunk
-    respond(JSON.parse(body).resourceSpans[0].scopeSpans[0].spans, res, req)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  t.after(() => server.close())
-  process.env.EMBER_COLLECTOR_TOKEN = token
-  process.env.EMBER_COLLECTOR_URL = `http://127.0.0.1:${server.address().port}/v1/traces`
+test('an unprovisioned instance never sends raw capture; overload drops and flush is bounded', { timeout: 8000 }, async t => {
+  const platform = await edge(t, { missingKeys: true })
+  process.env.EMBER_KEY = platform.key
   const processor = createEmberProcessor()
   const provider = new BasicTracerProvider({ spanProcessors: [processor] })
-  t.after(() => provider.shutdown())
-  return { processor, tracer: provider.getTracer('test') }
-}
-
-test('drops overload without waiting; concurrent flushes neither lose nor duplicate the following batch', async t => {
-  const first = Promise.withResolvers()
-  const batches = []
-  const { processor, tracer } = await receiver(t, (spans, response) => {
-    batches.push(spans)
-    if (batches.length === 1) first.resolve(response)
-    else response.end('{}')
-  })
-  for (let i = 0; i < 513; i++) tracer.startSpan('operation').end()
-  assert.equal(processor.stats().dropped, 1)
-  const sending = processor.forceFlush()
-  const response = await first.promise
-  tracer.startSpan('last').end()
-  const second = processor.forceFlush()
-  const third = processor.forceFlush()
-  response.end('{"partialSuccess":{"rejectedSpans":"2"}}')
-  await Promise.all([sending, second, third])
-  assert.deepEqual(batches.map(batch => batch.length), [512, 1])
-  assert.equal(new Set(batches.flat().map(s => s.spanId)).size, 513)
-  assert.deepEqual(processor.stats(), { accepted: 511, dropped: 3, queued: 0 })
-})
-
-test('does not follow a collector redirect or retry a rejection', async t => {
-  const paths = []
-  const { processor, tracer } = await receiver(t, (_, response, req) => {
-    paths.push(req.url)
-    if (paths.length === 1) response.writeHead(307, { location: '/elsewhere' })
-    else response.writeHead(429)
-    response.end()
-  })
-  for (let i = 0; i < 2; i++) {
-    tracer.startSpan('work').end()
-    await processor.forceFlush()
-  }
-  assert.deepEqual(paths, ['/v1/traces', '/v1/traces'])
-  assert.equal(processor.stats().dropped, 2)
-})
-
-test('database selectors survive but statement text, exceptions, custom labels and raw URLs do not', async t => {
-  const batches = []
-  const { processor, tracer } = await receiver(t, (spans, res) => {
-    batches.push(...spans)
-    res.end('{}')
-  })
-  const span = tracer.startSpan('private', { kind: SpanKind.CLIENT, attributes: {
-    'db.system': 'postgresql', 'db.operation.name': 'UPDATE', 'db.statement': 'private', 'url.full': 'private',
-  } })
-  span.recordException(new Error('private'))
-  span.setStatus({ code: 2, message: 'private' })
-  span.end()
-  tracer.startSpan('private', { kind: SpanKind.SERVER, attributes: { 'http.target': '/private' } }).end()
+  const tracer = provider.getTracer('test')
+  for (let i = 0; i < 8300; i++) tracer.startSpan('operation').end()
+  const { queued, dropped } = processor.stats()
+  assert.ok(dropped > 0 && queued > 0)
+  assert.equal(dropped + queued, 8300)
   await processor.shutdown()
-  assert.doesNotMatch(JSON.stringify(batches), /private/)
-  assert.deepEqual(batches[0].attributes, [
-    { key: 'db.system.name', value: { stringValue: 'postgresql' } },
-    { key: 'db.operation.name', value: { stringValue: 'UPDATE' } },
+  assert.ok(platform.registrations.length >= 1)
+  assert.equal(platform.attempts.length, 0)
+  assert.equal(processor.stats().accepted, 0)
+})
+
+test('401 re-enrolls and resends identical sealed bytes; database selectors remain usable', async t => {
+  const platform = await edge(t, { refuseFirst: true })
+  process.env.EMBER_KEY = platform.key
+  const processor = createEmberProcessor()
+  const provider = new BasicTracerProvider({ spanProcessors: [processor] })
+  const span = provider.getTracer('test').startSpan('private-value', { kind: SpanKind.CLIENT, attributes: {
+    'db.system': 'postgresql', 'db.operation.name': 'UPDATE', 'db.statement': 'private-value',
+  } })
+  span.recordException(new Error('private-value'))
+  span.setStatus({ code: 2, message: 'private-value' })
+  span.end()
+  await Promise.all([processor.forceFlush(), processor.forceFlush()])
+  assert.deepEqual(platform.registrations, ['shop', 'shop'])
+  assert.equal(platform.attempts.length, 2)
+  assert.deepEqual(platform.attempts[0], platform.attempts[1])
+  assert.deepEqual(processor.stats(), { accepted: 1, dropped: 0, queued: 0 })
+  const [stored] = platform.spans
+  assert.equal(stored.kind, 3)
+  assert.deepEqual(stored.attributes.map(a => [a.key, a.value]), [
+    ['db.system.name', 'postgresql'], ['db.operation.name', 'UPDATE'],
   ])
-  assert.equal(batches[0].kind, 3)
-  assert.deepEqual(batches[1].attributes, [])
+  await provider.shutdown()
 })

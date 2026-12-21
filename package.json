@@ -1,13 +1,13 @@
 {
   "name": "@cloudproud/ember-nextjs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Server-side Ember instrumentation for Next.js on Vercel and self-hosted Node.js",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nextjs",
   "publishConfig": { "access": "restricted" },
   "type": "module",
   "engines": { "node": ">=22" },
-  "files": ["dist"],
+  "files": ["dist", "native/index.cjs", "native/*.node"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./action": { "types": "./dist/action.d.ts", "default": "./dist/action.js" }
@@ -21,7 +21,6 @@
   "dependencies": {
     "@opentelemetry/api": "~1.9.0",
     "@opentelemetry/api-logs": "^0.223.3",
-    "@opentelemetry/core": "^2.12.0",
     "@opentelemetry/instrumentation": "^0.223.3",
     "@opentelemetry/resources": "^2.12.0",
     "@opentelemetry/sdk-logs": "^0.223.3",
@@ -32,6 +31,7 @@
   "devDependencies": {
     "@types/node": "^22.20.8",
     "next": "^16.5.3",
+    "protobufjs": "^8.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "~5.9.3"
