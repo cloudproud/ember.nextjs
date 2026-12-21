@@ -1,8 +1,7 @@
 import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
-import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
-import type { Queue } from './processor.js'
-import { active, remoteParent, Span } from './span.js'
+import { IncomingMessage, type ServerResponse } from 'node:http'
+import { remoteParent, Span, type Queue } from '@cloudproud/ember-nodejs/framework'
 import { rememberAction } from './server-actions.js'
 
 const nextMeta = Symbol.for('NextInternalRequestMeta')
@@ -12,10 +11,6 @@ interface NextRequest extends IncomingMessage {
 interface ServerEvent {
   request: NextRequest
   response: ServerResponse
-}
-interface ClientEvent {
-  request: ClientRequest | { origin: string | URL; method: string }
-  response?: { statusCode?: number }
 }
 
 interface Invocation {
@@ -79,7 +74,8 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const { root, initial } = current
     // Never substitute the actual URL, query, invokePath or request headers.
     const meta = request[nextMeta]
-    root.route(meta?.match?.definition?.pathname, meta?.isRSCRequest)
+    root.route(meta?.match?.definition?.pathname)
+    if (typeof meta?.isRSCRequest === 'boolean') root.attributes.push({ key: 'next.rsc', value: { boolValue: meta.isRSCRequest } })
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
     const scope = initial ?? invocation()
     scope?.waitUntil?.(queue.forceFlush())
@@ -94,35 +90,4 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     })
   })
   listen('http.server.response.finish', complete)
-
-  // A pooled socket's completion can run under a different request's context.
-  // Use object identity, not the current async store, to end the original span.
-  const clients = new WeakMap<object, Span>()
-  function start({ request }: ClientEvent) {
-    const parent = active()
-    if (!parent || clients.has(request)) return
-    const span = new Span('client', 3, parent)
-    span.method(request.method)
-    if ('origin' in request) {
-      const origin = typeof request.origin === 'string' ? URL.parse(request.origin) : request.origin
-      if (origin) span.peer(origin.hostname, origin.protocol, Number(origin.port))
-    } else {
-      span.peer(request.host, request.protocol, request.socket?.remotePort)
-      request.once('close', () => end({ request }))
-    }
-    clients.set(request, span)
-  }
-  function end({ request, response }: ClientEvent) {
-    const span = clients.get(request)
-    if (!span || (response?.statusCode && response.statusCode < 200 && response.statusCode !== 101)) return
-    clients.delete(request)
-    span.finish(queue, !response, response?.statusCode)
-  }
-  listen('undici:request:create', start)
-  listen('undici:request:headers', end)
-  listen('undici:request:error', end)
-  listen('http.client.request.created', start)
-  listen('http.client.request.start', start)
-  listen('http.client.response.finish', end)
-  listen('http.client.request.error', end)
 }

@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { crc32, gunzipSync } from 'node:zlib'
 import protobuf from 'protobufjs'
+import pkg from '../package.json' with { type: 'json' }
 
 // Verify signatures and decode the public wire fields independently of the SDK.
 const schema = protobuf.parse(`syntax = "proto3";
@@ -62,6 +63,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
       assert.equal(reg.credential, credential)
       assert.equal(reg.kind, 'service')
       assert.equal(reg.params.sdk, 'nextjs')
+      assert.equal(reg.params.sdk_version, pkg.version)
       registrations.push(reg.node)
       const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: reg.publicKey.toString('base64url') }, format: 'jwk' })
       instance = { id: randomUUID(), key }

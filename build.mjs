@@ -1,14 +1,14 @@
 import { build } from 'esbuild-wasm'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import pkg from './package.json' with { type: 'json' }
 
-// A self-contained worker survives Next.js bundling and Vercel file tracing.
-// This source is entirely static. Configuration and spans travel via structured clone.
-const result = await build({
-  entryPoints: ['src/worker/main.ts'], bundle: true, write: false, minify: true,
-  platform: 'node', target: 'node22', format: 'cjs', loader: { '.wasm': 'binary' },
+// Discard chunks from earlier SDK versions before creating the package.
+rmSync('dist', { recursive: true, force: true })
+
+// The private Node SDK is needed only by maintainers. Ship plain ESM with
+// the shared runtime embedded, even when Next traces entrypoints separately.
+await build({
+  entryPoints: ['src/index.ts', 'src/action.ts'], outdir: 'dist', bundle: true,
+  platform: 'node', target: 'node22', format: 'esm', splitting: true,
   define: { SDK_VERSION: JSON.stringify(pkg.version) },
 })
-writeFileSync('dist/worker-source.js', `export default ${JSON.stringify(result.outputFiles[0].text)}\n`)
-writeFileSync('dist/sql-source.js', `export default '${readFileSync('src/sql.wasm').toString('base64')}'\n`)
-rmSync('dist/worker', { recursive: true, force: true })

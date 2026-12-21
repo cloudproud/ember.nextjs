@@ -1,5 +1,5 @@
 import type { AsyncLocalStorage } from 'node:async_hooks'
-import { active, sensor, Span } from './span.js'
+import { active, sensor, Span } from '@cloudproud/ember-nodejs/framework'
 
 interface ActionScope { isAction?: boolean; isAppRoute?: boolean }
 interface WorkUnit { type: string; phase?: string }

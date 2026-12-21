@@ -1,16 +1,18 @@
 # Ember for Next.js
 
-A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm runtime dependencies**. Node.js diagnostics channels and async context correlate requests, Server Actions and outbound calls. A worker uses the same WebAssembly core as the Go SDK to redact and seal spans before signed delivery to Ember. No tracing provider, native addon, collector, host agent or trace drain.
+A sensor for self-hosted Next.js and Vercel Functions. The package bundles the Ember Node.js SDK, so there are **zero npm runtime dependencies**. Node.js diagnostics channels and async context correlate requests, Server Actions and outbound calls. A worker redacts and seals spans before signed delivery to Ember. No tracing provider, native addon, collector, host agent or trace drain.
 
 ## Connect
 
-1. Install in your private service repository with an account that can read this repository:
+1. Download the prebuilt package with read access to this private GitHub repository:
 
    ```sh
-   npm install github:cloudproud/ember.nextjs#v0.5.0
+   mkdir -p vendor
+   gh release download v0.6.0 --repo cloudproud/ember.nextjs --pattern cloudproud-ember-nextjs-0.6.0.tgz --dir vendor
+   npm install ./vendor/cloudproud-ember-nextjs-0.6.0.tgz
    ```
 
-   Git installs run `prepare` to bundle the SDK. No Rust toolchain is required. If the Vercel builder cannot access the private repository, run `npm ci && npm pack` in this SDK checkout and install the tarball from a `vendor/` folder committed to your **private** service repository.
+   Keep the tarball in your **private** service repository for Vercel builds. The tarball needs neither Node SDK repository access nor a private npm registry. Do not preload `@cloudproud/ember-nodejs/register` alongside this adapter.
 
 2. Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives). No `next.config` change is needed. When upgrading from 0.2, remove `@cloudproud/ember-nextjs` from `serverExternalPackages`.
 
@@ -76,6 +78,14 @@ The SDK enqueues locally (4 MiB or 8192 spans, including the batch in flight). T
 
 ## Development
 
-Run `npm ci && make test` with Node.js 22.3+, tar and Docker Compose. The production Next.js fixture starts temporary PostgreSQL, MariaDB, MongoDB and Redis instances. `npm test` runs the driver, privacy, transport and Vercel lifecycle tests without Docker. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
+Use Node.js 22.3+, Make, tar, Docker Compose and `gh` authenticated for read access to `cloudproud/ember.nodejs`. Run `npm ci --ignore-scripts` followed by `make test package`. `make sdk` downloads the private release pinned by `config.emberNodeVersion` in `package.json`. The build bundles its framework entry point, including client instrumentation, the delivery worker and the SQL parser. No Rust checkout or public npm publication is involved.
 
-Maintainers: `make core EMBER_DIR=/path/to/ember-v1` refreshes the Go SDK's WASM producer, the SQL parser compiled from `detect` and the protobuf descriptors together. Use a matching Ember checkout with the Rust `wasm32-wasip1` target. Rebuild and test before tagging a release.
+`npm test` runs the local Vercel lifecycle and concurrency test without Docker. `make test` also exercises a **packed production Next.js service** with temporary PostgreSQL, MariaDB, MongoDB and Redis instances. The receiver is local, not a production Ember tenant. Shared driver, privacy and transport tests live in the Node SDK.
+
+To test a matching unpublished SDK, run `make package` in the Node SDK checkout, then pass `NODE_SDK=/absolute/path/to/cloudproud-ember-nodejs-0.2.0.tgz` to `make test package` here. Git installs (`npm install github:cloudproud/ember.nextjs#v0.6.0`) run `prepare` and require these build tools and access to both private repositories, unlike the release tarball.
+
+### CI and releases
+
+Install a read-only GitHub App on `cloudproud/ember.nodejs` with **Contents: read**. Configure the `EMBER_NODEJS_APP_ID` Actions variable and `EMBER_NODEJS_APP_PRIVATE_KEY` secret in `cloudproud/ember.nextjs`. The repository's default token cannot read another private repository. CI mints a temporary token only for the SDK download.
+
+Pull requests test Node.js 24. Main and releases test 22 and 24. Publish the Node release before updating the SDK pin. Bump the adapter version in `package.json` and the lockfile independently, then push the matching `v` tag. The release workflow attaches the tested `.tgz` to the private GitHub release.

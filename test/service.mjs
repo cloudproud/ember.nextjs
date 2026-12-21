@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer, get } from 'node:http'
 import { parentPort, workerData } from 'node:worker_threads'
 import { getStats, onRequestError, register } from '@cloudproud/ember-nextjs'
-import { traceAction } from '@cloudproud/ember-nextjs/action'
+import { traceAction, traceClient } from '@cloudproud/ember-nextjs/action'
 
 process.env.EMBER_KEY = workerData.key
 delete process.env.EMBER_SERVICE_NAME
@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
   const failure = new Error('private-value')
   await assert.rejects(traceAction('save', async () => {
     if (++requests === 2) both.resolve()
-    await both.promise
+    await traceClient({ rpc: 'grpc' }, () => both.promise)
     await new Promise((resolve, reject) => {
       get(`http://127.0.0.1:${workerData.upstream}/private-value`, response => {
         response.resume()

@@ -1,23 +1,34 @@
-EMBER_DIR ?= ../ember-v1
+.PHONY: build sdk lint test package
+build:
+	npm run build
 
-.PHONY: core sql test
-# Refresh both inputs together from the same Ember checkout. Ordinary package
-# builds consume the checked-in inputs and need neither Rust nor Docker.
-core: sql
-	$(MAKE) -C "$(EMBER_DIR)/edge/sdk/go" wasm
-	node refresh.mjs "$(EMBER_DIR)"
+SDK_VERSION := $(shell node -p 'require("./package.json").config.emberNodeVersion')
+SDK_DIR := node_modules/@cloudproud/ember-nodejs
+SDK_ARCHIVE := cloudproud-ember-nodejs-$(SDK_VERSION).tgz
 
-# Resolve the path dependency against the selected Ember checkout and reuse its lock.
-sql:
-	mkdir -p target/sql
-	cp "$(EMBER_DIR)/Cargo.lock" target/sql/
-	printf '%s\n' '[package]' 'name = "ember-sql"' 'version = "0.1.0"' 'edition = "2024"' \
-		'[lib]' 'path = "../../sql.rs"' 'crate-type = ["cdylib"]' \
-		'[dependencies]' 'detect = { path = "$(abspath $(EMBER_DIR))/detect" }' \
-		'[profile.release]' 'opt-level = "s"' 'lto = true' 'strip = true' >target/sql/Cargo.toml
-	cargo build --release --target wasm32-wasip1 --target-dir target --manifest-path target/sql/Cargo.toml
-	cp target/wasm32-wasip1/release/ember_sql.wasm src/sql.wasm
+# Fetch a private release only at build time, never from a deployed service.
+# NODE_SDK accepts a local npm pack archive for testing before a Node SDK release.
+sdk:
+	@set -eu; \
+	  if [ -z "$(NODE_SDK)" ] && [ -f "$(SDK_DIR)/.installed-$(SDK_VERSION)" ]; then exit 0; fi; \
+	  mkdir -p node_modules/@cloudproud; tmp=$$(mktemp -d node_modules/.sdk.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	  archive="$(NODE_SDK)"; \
+	  if [ -z "$$archive" ]; then \
+	    gh release download "v$(SDK_VERSION)" --repo cloudproud/ember.nodejs --pattern "$(SDK_ARCHIVE)" --dir "$$tmp"; \
+	    archive="$$tmp/$(SDK_ARCHIVE)"; \
+	  fi; \
+	  tar -xzf "$$archive" -C "$$tmp"; \
+	  node -e 'const p=require("./"+process.argv[1]+"/package/package.json"); if(p.name!=="@cloudproud/ember-nodejs" || p.version!=="$(SDK_VERSION)") throw Error("Expected @cloudproud/ember-nodejs@$(SDK_VERSION)")' "$$tmp"; \
+	  if [ -z "$(NODE_SDK)" ]; then touch "$$tmp/package/.installed-$(SDK_VERSION)"; fi; \
+	  rm -rf "$(SDK_DIR)"; mv "$$tmp/package" "$(SDK_DIR)"
 
-test:
-	npm test
-	npm run test:next
+lint: sdk
+	node_modules/.bin/tsc --noEmit
+
+test: build
+	node --test test/*.test.mjs
+	node --test test/next.mjs
+
+package: build
+	@if [ "$$GITHUB_REF_TYPE" = tag ]; then test "$$GITHUB_REF_NAME" = "v$$(node -p 'require("./package.json").version')"; fi
+	npm pack --ignore-scripts

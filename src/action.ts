@@ -1,19 +1,4 @@
-import { active, sensor, Span } from './span.js'
-
-async function runSpan<T>(span: Span, run: () => Promise<T>): Promise<T> {
-  const { queue, context } = sensor()!
-  let failed = false
-  try {
-    return await context.run(span, run)
-  } catch (error) {
-    // Redirects and notFound also throw in Server Actions. Only Next knows
-    // which throws are failures; report those through onRequestError instead.
-    failed = span.kind === 3
-    throw error
-  } finally {
-    span.finish(queue, failed)
-  }
-}
+import { active, sensor, Span, traceClient as clientSpan } from '@cloudproud/ember-nodejs/framework'
 
 /** Name must be a static operation label, never a request value. */
 export async function traceAction<T>(name: string, run: () => Promise<T>): Promise<T> {
@@ -24,24 +9,19 @@ export async function traceAction<T>(name: string, run: () => Promise<T>): Promi
     parent.name = `action:${name}`
     return run()
   }
-  return runSpan(new Span(`action:${name}`, 1, parent), run)
+  const span = new Span(`action:${name}`, 1, parent)
+  const { context, queue } = sensor()!
+  try {
+    return await context.run(span, run)
+  } finally {
+    // Redirects and notFound also throw. Next reports failures through onRequestError.
+    span.finish(queue)
+  }
 }
 
 type Client = { db: string; operation: string } | { rpc: string }
-const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
 /** Record a database or RPC call with static selectors. Never pass a query or arguments. */
-export async function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
-  const parent = active()
-  if (!parent) return run()
-  const span = new Span('client', 3, parent)
-  if ('db' in client) {
-    if (!selector.test(client.db) || !selector.test(client.operation)) return run()
-    span.text('db.system.name', client.db)
-    span.text('db.operation.name', client.operation)
-  } else {
-    if (!selector.test(client.rpc)) return run()
-    span.text('rpc.system.name', client.rpc)
-  }
-  return runSpan(span, run)
+export function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
+  return clientSpan(client, run)
 }

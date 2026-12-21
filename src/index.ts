@@ -1,22 +1,18 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { active, sensor, Span, start } from '@cloudproud/ember-nodejs/framework'
 import { observeHttp } from './http.js'
-import { observeDatabases } from './drivers.js'
 import { observeActions } from './server-actions.js'
-import { openQueue } from './processor.js'
-import { active, install, sensor, Span } from './span.js'
+
+declare const SDK_VERSION: string
 
 /** Only initialize in the Node.js runtime. Enrollment runs in the background. */
 export function register() {
-  if (sensor()) return
-  const queue = openQueue()
-  if (!queue) return
-  const context = new AsyncLocalStorage<Span>()
-  install({ queue, context })
-  observeHttp(queue, context)
-  const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
-  if (!load) return
+  if (process.env.NEXT_RUNTIME === 'edge') return
+  const current = start({ sdk: 'nextjs', version: SDK_VERSION, service: process.env.VERCEL_PROJECT_NAME })
+  if (!current) return
+  observeHttp(current.queue, current.context)
+  const load = process.getBuiltinModule('node:module').createRequire(`${process.cwd()}/package.json`)
   observeActions(load)
-  observeDatabases(load)
+  current.observeDatabases(load, process.env.NEXT_RUNTIME === 'nodejs')
 }
 
 export function getStats() {
