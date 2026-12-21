@@ -3,10 +3,16 @@ import { crc32 } from 'node:zlib'
 import type { Span } from './span.js'
 import source from './worker-source.js'
 
-export function openQueue() {
+export interface Options {
+  /** Edge API URL replacing the key's platform URL. Defaults to `EMBER_API_URL`. */
+  apiUrl?: string
+}
+
+export function openQueue(options: Options = {}) {
   if (process.env.NEXT_RUNTIME === 'edge') return
   const key = process.env.EMBER_KEY?.trim()
   if (!key) return
+  const apiUrl = (options.apiUrl ?? process.env.EMBER_API_URL)?.trim() || undefined
   const service = process.env.EMBER_SERVICE_NAME ?? process.env.VERCEL_PROJECT_NAME
   if (!service || !/^[A-Za-z0-9._-]{1,64}$/.test(service)) {
     console.warn('[Ember] Set EMBER_SERVICE_NAME to the enrolled service name; tracing disabled.')
@@ -23,7 +29,7 @@ export function openQueue() {
     // Only the bundled program is evaluated. Never interpolate credentials or request data.
     const worker = new Worker(source, {
       eval: true, execArgv: [], env: {}, name: 'ember',
-      workerData: { connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1' },
+      workerData: { connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1', apiUrl },
     })
     return new Queue(worker)
   } catch {

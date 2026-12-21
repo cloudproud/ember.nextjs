@@ -2,13 +2,15 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { observeHttp } from './http.js'
 import { observeDatabases } from './drivers.js'
 import { observeActions } from './server-actions.js'
-import { openQueue } from './processor.js'
+import { openQueue, type Options } from './processor.js'
 import { active, install, sensor, Span } from './span.js'
 
+export type { Options }
+
 /** Only initialize in the Node.js runtime. Enrollment runs in the background. */
-export function register() {
+export function register(options: Options = {}) {
   if (sensor()) return
-  const queue = openQueue()
+  const queue = openQueue(options)
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })

@@ -22,6 +22,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
    - `EMBER_KEY`: the service's complete `emberkey1_…` connection key. Store it as a secret. The key supplies the platform URL and enrollment credential, not the service name. Use an enrollment-key credential on Vercel.
    - `EMBER_SERVICE_NAME`: the Ember service node, e.g. `shop`. Can be omitted when `VERCEL_PROJECT_NAME` already matches the enrolled node.
+   - `EMBER_API_URL` (optional): an absolute `https` URL of the Ember edge API, e.g. `https://edge.lab.ember.cloudproud.io`. Replaces the key's platform URL; the credential stays in the key. Empty uses the key's URL. To set it in code, export `export function register() { emberRegister({ apiUrl: 'https://…' }) }` with `import { register as emberRegister } from '@cloudproud/ember-nextjs'`; the `apiUrl` option beats the variable. An invalid URL leaves the sensor inactive.
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
