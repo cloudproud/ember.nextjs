@@ -1,82 +1,101 @@
-import { SpanKind, type HrTime } from '@opentelemetry/api'
-import type { ReadableSpan } from '@opentelemetry/sdk-trace-base'
+import { randomBytes } from 'node:crypto'
+import type { AsyncLocalStorage } from 'node:async_hooks'
+import type { Queue } from './processor.js'
 
-export const scope = '@cloudproud/ember-nextjs'
-export const actionName = /^[A-Za-z_][A-Za-z0-9._-]{0,95}$/
-const route = /^\/[A-Za-z0-9_./{}:*$\[\]-]{0,127}$/
-const method = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/
-const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
+// Next may bundle instrumentation and Server Actions separately. Share context,
+// not request objects, across those module copies.
+const installed = Symbol.for('@cloudproud/ember-nextjs.sensor')
+interface Sensor {
+  queue: Queue
+  context: AsyncLocalStorage<Span>
+}
+const runtime = globalThis as typeof globalThis & { [installed]?: Sensor }
 
-export interface OtlpSpan {
+export function sensor() {
+  return runtime[installed]
+}
+
+export function install(value: Sensor) {
+  runtime[installed] = value
+}
+
+export function active() {
+  const span = sensor()?.context.getStore()
+  if (span && !span.endTimeUnixNano) return span
+}
+
+interface Parent {
   traceId: string
   spanId: string
-  parentSpanId?: string
-  flags: number
-  name: string
-  kind: number
-  attributes: { key: string; value: { stringValue: string } | { intValue: string } | { boolValue: boolean } }[]
-  startTimeUnixNano: string
-  endTimeUnixNano: string
-  status: { code: number }
 }
 
-function nanos([seconds, fraction]: HrTime) {
-  return String(BigInt(seconds) * 1_000_000_000n + BigInt(fraction))
+// Only the two IDs cross the trust boundary. A caller cannot turn off capture
+// with the trace flags or add labels through baggage/tracestate.
+export function remoteParent(header?: string): Parent | undefined {
+  if (header?.length !== 55) return
+  const ids = /^00-([a-f0-9]{32})-([a-f0-9]{16})-[a-f0-9]{2}$/.exec(header)
+  if (!ids || /^0+$/.test(ids[1]) || /^0+$/.test(ids[2])) return
+  return { traceId: Buffer.from(ids[1], 'hex').toString('base64'), spanId: Buffer.from(ids[2], 'hex').toString('base64') }
 }
 
-export function text(key: string, stringValue: string) {
-  return { key, value: { stringValue } }
+let epoch: bigint | undefined
+function now() {
+  const ticks = process.hrtime.bigint()
+  epoch ??= BigInt(Date.now()) * 1_000_000n - ticks
+  return String(epoch + ticks)
 }
 
-// Project into protobuf JSON. Never retain the source span: names, events,
-// resources, links and arbitrary attributes can all contain customer data.
-export function project(span: ReadableSpan): OtlpSpan {
-  const { traceId, spanId, traceFlags } = span.spanContext()
-  const parent = span.parentSpanContext
-  const a = span.attributes
-  const attributes = []
-  const httpMethod = a['http.request.method'] ?? a['http.method']
-  if (typeof httpMethod === 'string' && method.test(httpMethod)) {
-    attributes.push(text('http.request.method', httpMethod))
+type Attribute = { key: string; value: { stringValue: string } | { intValue: string } | { boolValue: boolean } }
+
+// The worker encodes this bounded record in the local protobuf format expected
+// by edge_core. Only structural labels belong here; never retain an HTTP object.
+export class Span {
+  readonly traceId: string
+  readonly spanId = randomBytes(8).toString('base64')
+  readonly parentSpanId?: string
+  readonly flags: number
+  readonly attributes: Attribute[] = []
+  readonly startTimeUnixNano = now()
+  endTimeUnixNano?: string
+  status = { code: 0 }
+
+  constructor(readonly name: string, readonly kind: 1 | 2 | 3, parent?: Parent) {
+    this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
+    this.parentSpanId = parent?.spanId
+    // A SERVER span with a parent starts a new invocation across the network.
+    this.flags = !parent ? 1 : kind === 2 ? 0x301 : 0x101
   }
-  const status = a['http.response.status_code'] ?? a['http.status_code']
-  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
-    attributes.push({ key: 'http.response.status_code', value: { intValue: String(status) } })
+
+  text(key: string, stringValue: string) {
+    this.attributes.push({ key, value: { stringValue } })
   }
-  let name = 'internal'
-  if (span.kind === SpanKind.SERVER) {
-    name = 'request'
-    const template = a['http.route'] ?? a['next.route']
-    if (typeof template === 'string' && route.test(template)) attributes.push(text('http.route', template))
-    if (typeof a['next.rsc'] === 'boolean') attributes.push({ key: 'next.rsc', value: { boolValue: a['next.rsc'] } })
-  } else if (span.kind === SpanKind.CLIENT) {
-    name = 'client'
-    for (const key of ['db.system', 'db.operation', 'rpc.system']) {
-      const value = a[`${key}.name`] ?? a[key]
-      if (typeof value === 'string' && selector.test(value)) attributes.push(text(`${key}.name`, value))
+
+  method(method?: string) {
+    if (method && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)$/.test(method)) {
+      this.text('http.request.method', method)
     }
-    const host = a['server.address'] ?? a['net.peer.name']
-    const port = a['server.port'] ?? a['net.peer.port']
-    if (typeof host === 'string' && /^[a-zA-Z0-9.:[\]_-]{1,253}$/.test(host)) attributes.push(text('server.address', host))
-    if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535) {
-      attributes.push({ key: 'server.port', value: { intValue: String(port) } })
-    }
-    const scheme = a['url.scheme'] ?? a['http.scheme']
-    if (scheme === 'http' || scheme === 'https') attributes.push(text('url.scheme', scheme))
-  } else if (span.instrumentationScope.name === scope && /^(action|error):[A-Za-z_][A-Za-z0-9._-]{0,95}$/.test(span.name)) {
-    name = span.name
-  } else if (typeof a['next.span_type'] === 'string' && selector.test(a['next.span_type'])) {
-    name = a['next.span_type']
   }
-  // OTLP numbers kinds from 1, the JS API from 0. Ember uses the remote
-  // parent bits to distinguish inbound requests from nested SERVER spans.
-  return {
-    traceId: Buffer.from(traceId, 'hex').toString('base64'),
-    spanId: Buffer.from(spanId, 'hex').toString('base64'),
-    parentSpanId: parent && Buffer.from(parent.spanId, 'hex').toString('base64'),
-    flags: (traceFlags & 0xff) | (parent ? (parent.isRemote ? 0x300 : 0x100) : 0),
-    name, kind: span.kind + 1, attributes,
-    startTimeUnixNano: nanos(span.startTime), endTimeUnixNano: nanos(span.endTime),
-    status: { code: span.status.code },
+
+  route(template?: string, rsc?: boolean) {
+    if (template && /^\/[A-Za-z0-9_./{}:*$\[\]-]{0,127}$/.test(template)) this.text('http.route', template)
+    if (typeof rsc === 'boolean') this.attributes.push({ key: 'next.rsc', value: { boolValue: rsc } })
+  }
+
+  peer(host: string, protocol: string, port?: number) {
+    if (/^[a-zA-Z0-9.:[\]_-]{1,253}$/.test(host)) this.text('server.address', host)
+    if (port && Number.isInteger(port) && port > 0 && port <= 65535) {
+      this.attributes.push({ key: 'server.port', value: { intValue: String(port) } })
+    }
+    if (protocol === 'http:' || protocol === 'https:') this.text('url.scheme', protocol.slice(0, -1))
+  }
+
+  finish(queue: Queue, failed = false, status?: number) {
+    this.endTimeUnixNano = now()
+    if (status && Number.isInteger(status) && status >= 100 && status <= 599) {
+      this.attributes.push({ key: 'http.response.status_code', value: { intValue: String(status) } })
+      if (status >= (this.kind === 3 ? 400 : 500)) failed = true
+    }
+    if (failed) this.status.code = 2
+    queue.enqueue(this)
   }
 }

@@ -1,21 +1,13 @@
 import { Worker } from 'node:worker_threads'
 import { crc32 } from 'node:zlib'
-import { TraceFlags } from '@opentelemetry/api'
-import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace-base'
-import { project } from './span.js'
+import type { Span } from './span.js'
 import source from './worker-source.js'
 
-export interface EmberProcessor extends SpanProcessor {
-  readonly service: string
-  stats(): { accepted: number; dropped: number; queued: number }
-}
-
-/** Use this instead of register() when an existing provider owns tracing. */
-export function createEmberProcessor(): EmberProcessor | undefined {
+export function openQueue() {
   if (process.env.NEXT_RUNTIME === 'edge') return
   const key = process.env.EMBER_KEY?.trim()
   if (!key) return
-  const service = process.env.EMBER_SERVICE_NAME ?? process.env.OTEL_SERVICE_NAME ?? process.env.VERCEL_PROJECT_NAME
+  const service = process.env.EMBER_SERVICE_NAME ?? process.env.VERCEL_PROJECT_NAME
   if (!service || !/^[A-Za-z0-9._-]{1,64}$/.test(service)) {
     console.warn('[Ember] Set EMBER_SERVICE_NAME to the enrolled service name; tracing disabled.')
     return
@@ -33,7 +25,7 @@ export function createEmberProcessor(): EmberProcessor | undefined {
       eval: true, execArgv: [], env: {}, name: 'ember',
       workerData: { connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1' },
     })
-    return new Processor(service, worker)
+    return new Queue(worker)
   } catch {
     console.warn('[Ember] Cannot start the sensor worker; tracing disabled.')
   } finally {
@@ -41,7 +33,7 @@ export function createEmberProcessor(): EmberProcessor | undefined {
   }
 }
 
-class Processor implements EmberProcessor {
+export class Queue {
   private closed = false
   private accepted = 0
   private dropped = 0
@@ -54,7 +46,7 @@ class Processor implements EmberProcessor {
   private flushTarget = 0
   private readonly waiters = new Set<() => void>()
 
-  constructor(readonly service: string, private readonly worker: Worker) {
+  constructor(private readonly worker: Worker) {
     worker.on('message', (accepted: number) => {
       this.accepted += accepted
       this.dropped += this.inFlight - accepted
@@ -79,15 +71,12 @@ class Processor implements EmberProcessor {
     return { accepted: this.accepted, dropped: this.dropped, queued: this.pending.length + this.inFlight }
   }
 
-  onStart() {}
-
-  onEnd(span: ReadableSpan) {
-    if (!(span.spanContext().traceFlags & TraceFlags.SAMPLED)) return
+  enqueue(span: Span) {
     if (this.closed || this.pending.length + this.inFlight >= 8192) {
       this.dropped++
       return
     }
-    const item = JSON.stringify(project(span))
+    const item = JSON.stringify(span)
     const size = Buffer.byteLength(item)
     if (this.bytes + size > 4 << 20) {
       this.dropped++
@@ -118,7 +107,7 @@ class Processor implements EmberProcessor {
     this.worker.postMessage(batch)
   }
 
-  // Vercel calls this inside waitUntil. Wait only for spans already enqueued,
+  // Wait only for spans already enqueued,
   // not later requests using the same warm instance.
   async forceFlush() {
     const target = this.completed + this.pending.length + this.inFlight

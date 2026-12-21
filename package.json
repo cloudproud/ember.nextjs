@@ -1,6 +1,6 @@
 {
   "name": "@cloudproud/ember-nextjs",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Server-side Ember instrumentation for Next.js on Vercel and self-hosted Node.js",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nextjs",
@@ -17,16 +17,6 @@
     "prepare": "npm run build",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:next": "npm run build && node --test test/next.mjs"
-  },
-  "dependencies": {
-    "@opentelemetry/api": "~1.9.0",
-    "@opentelemetry/api-logs": "^0.223.3",
-    "@opentelemetry/instrumentation": "^0.223.3",
-    "@opentelemetry/resources": "^2.12.0",
-    "@opentelemetry/sdk-logs": "^0.223.3",
-    "@opentelemetry/sdk-metrics": "^2.12.0",
-    "@opentelemetry/sdk-trace-base": "^2.12.0",
-    "@vercel/otel": "^2.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

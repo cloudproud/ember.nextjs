@@ -1,43 +1,50 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { context, SpanKind, trace } from '@opentelemetry/api'
-import { getStats, onRequestError, register } from '@cloudproud/ember-nextjs'
-import { traceAction } from '@cloudproud/ember-nextjs/action'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { Worker } from 'node:worker_threads'
 import { edge } from './edge.mjs'
 
-test('Vercel waitUntil covers enrollment and signed delivery of action and error spans', async t => {
+test('concurrent requests keep separate actions, clients, errors and Vercel flushes', { timeout: 10000 }, async t => {
   const platform = await edge(t)
-  process.env.EMBER_KEY = platform.key
-  delete process.env.EMBER_SERVICE_NAME
-  delete process.env.OTEL_SERVICE_NAME
-  process.env.VERCEL = '1'
-  process.env.VERCEL_PROJECT_NAME = 'shop'
-  const deferred = []
-  const key = Symbol.for('@vercel/request-context')
-  globalThis[key] = { get: () => ({ headers: {}, waitUntil(work) { deferred.push(work) } }) }
-  t.after(() => { delete globalThis[key] })
-  register()
-  register()
-  const parent = { traceId: '1'.repeat(32), spanId: '2'.repeat(16), isRemote: true, traceFlags: 1 }
-  const remote = trace.setSpanContext(context.active(), parent)
-  await trace.getTracer('next.js').startActiveSpan('POST /private-value', {
-    kind: SpanKind.SERVER, attributes: { 'next.route': '/orders/[id]', 'http.method': 'POST' },
-  }, remote, async root => {
-    const failure = new Error('private-value')
-    await assert.rejects(traceAction('save', async () => { throw failure }), e => e === failure)
-    onRequestError(failure, { headers: { cookie: 'private-value' } }, { routeType: 'action' })
-    root.end()
+  const upstream = createServer((_, res) => res.writeHead(503).end())
+  upstream.listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  // Only the service should be instrumented, not the receiver or upstream.
+  const service = new Worker(new URL('./service.mjs', import.meta.url), {
+    workerData: { key: platform.key, upstream: upstream.address().port },
   })
-  assert.equal(deferred.length, 1)
-  await deferred[0]()
+  t.after(() => service.terminate())
+  const [port] = await once(service, 'message')
+  const flushed = once(service, 'message')
+  const url = `http://127.0.0.1:${port}/private-value?secret=private-value`
+  const trace = '1'.repeat(32)
+  const parent = '2'.repeat(16)
+  const responses = await Promise.all([`00-${trace}-${parent}-01`, `00-${trace}-${'0'.repeat(16)}-01`].map(traceparent =>
+    fetch(url, { method: 'POST', headers: { traceparent, cookie: 'private-value' } })))
+  for (const response of responses) assert.equal(await response.text(), 'handled')
+  assert.deepEqual(await flushed, [{ accepted: 8, dropped: 0, queued: 0 }])
   assert.deepEqual(platform.registrations, ['shop'])
-  assert.deepEqual(getStats(), { accepted: 3, dropped: 0, queued: 0 })
-  const root = platform.spans.find(s => s.kind === 2)
-  assert.equal(root.parentSpanId.toString('hex'), parent.spanId)
-  assert.equal(root.flags, 0x301)
-  assert.equal(root.attributes.find(a => a.key === 'http.route').value, '/orders/[id]')
-  const children = platform.spans.filter(s => s.parentSpanId.equals(root.spanId) && s.flags === 0x101)
-  assert.equal(children.length, 2)
-  assert.notEqual(children[0].nameHash, children[1].nameHash)
-  assert.equal(children[1].status, 2)
+  const roots = platform.spans.filter(s => s.kind === 2)
+  assert.equal(roots.length, 2)
+  const remote = roots.find(s => s.traceId.toString('hex') === trace)
+  assert.equal(remote.parentSpanId.toString('hex'), parent)
+  assert.equal(remote.flags, 0x301)
+  const local = roots.find(s => s !== remote)
+  assert.equal(local.flags, 1)
+  assert.equal(local.parentSpanId.length, 0)
+  for (const root of roots) {
+    const children = platform.spans.filter(s => s.flags === 0x101 && s.traceId.equals(root.traceId) && s.parentSpanId.equals(root.spanId))
+    assert.equal(children.length, 2)
+    const action = children.find(s => s.status !== 2)
+    const error = children.find(s => s.status === 2)
+    assert.notEqual(action.nameHash, error.nameHash)
+    assert.equal(error.attributes.find(a => a.key === 'http.route').value, '/orders/[id]')
+    const client = platform.spans.find(s => s.kind === 3 && s.traceId.equals(root.traceId))
+    assert.ok(client.parentSpanId.equals(action.spanId))
+    assert.equal(client.status, 2)
+    assert.equal(client.attributes.find(a => a.key === 'http.request.method').value, 'GET')
+    assert.equal(root.attributes.some(a => a.key === 'http.route'), false)
+  }
 })
