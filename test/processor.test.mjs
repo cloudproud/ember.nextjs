@@ -31,7 +31,7 @@ test('an unprovisioned instance never sends raw capture; overload drops and flus
   await processor.shutdown()
   assert.ok(platform.registrations.length >= 1)
   assert.equal(platform.attempts.length, 0)
-  assert.equal(processor.stats().accepted, 0)
+  assert.deepEqual(processor.stats(), { accepted: 0, queued: 0, dropped: 8300 })
 })
 
 test('401 re-enrolls and resends identical sealed bytes; database selectors remain usable', async t => {
@@ -56,4 +56,31 @@ test('401 re-enrolls and resends identical sealed bytes; database selectors rema
     ['db.system.name', 'postgresql'], ['db.operation.name', 'UPDATE'],
   ])
   await provider.shutdown()
+})
+
+test('transient failure retains sealed bytes, then drains a second batch without losing spans', async t => {
+  const platform = await edge(t, { firstStatus: 503 })
+  process.env.EMBER_KEY = platform.key
+  const processor = createEmberProcessor()
+  const provider = new BasicTracerProvider({ spanProcessors: [processor] })
+  const tracer = provider.getTracer('test')
+  for (let i = 0; i < 300; i++) tracer.startSpan('operation').end()
+  await processor.shutdown()
+  assert.deepEqual(platform.registrations, ['shop'])
+  assert.equal(platform.attempts.length, 3)
+  assert.deepEqual(platform.attempts[0], platform.attempts[1])
+  assert.notEqual(platform.attempts[1].id, platform.attempts[2].id)
+  assert.equal(new Set(platform.spans.map(s => s.spanId.toString('hex'))).size, 300)
+  assert.deepEqual(processor.stats(), { accepted: 300, queued: 0, dropped: 0 })
+})
+
+test('never forwards a signed request across a redirect', async t => {
+  const platform = await edge(t, { firstStatus: 307 })
+  process.env.EMBER_KEY = platform.key
+  const processor = createEmberProcessor()
+  const provider = new BasicTracerProvider({ spanProcessors: [processor] })
+  provider.getTracer('test').startSpan('private-value').end()
+  await processor.shutdown()
+  assert.equal(platform.attempts.length, 1)
+  assert.deepEqual(processor.stats(), { accepted: 0, queued: 0, dropped: 1 })
 })

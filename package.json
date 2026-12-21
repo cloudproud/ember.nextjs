@@ -1,19 +1,19 @@
 {
   "name": "@cloudproud/ember-nextjs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Server-side Ember instrumentation for Next.js on Vercel and self-hosted Node.js",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nextjs",
   "publishConfig": { "access": "restricted" },
   "type": "module",
-  "engines": { "node": ">=22" },
-  "files": ["dist", "native/index.cjs", "native/*.node"],
+  "engines": { "node": ">=22.2" },
+  "files": ["dist"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./action": { "types": "./dist/action.d.ts", "default": "./dist/action.js" }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node build.mjs",
     "prepare": "npm run build",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:next": "npm run build && node --test test/next.mjs"
@@ -30,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "esbuild-wasm": "^0.28.2",
     "next": "^16.5.3",
     "protobufjs": "^8.8.1",
     "react": "^19.3.1",

@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { crc32, gunzipSync } from 'node:zlib'
 import protobuf from 'protobufjs'
 
-// Decode the public wire fields independently of the embedded Rust sender.
+// Verify signatures and decode the public wire fields independently of the SDK.
 const schema = protobuf.parse(`syntax = "proto3";
   message Key { string url = 1; bytes credential = 2; bytes seed = 3; }
   message Registration {
@@ -43,7 +43,7 @@ function signed(req, body, id, key) {
   assert.ok(verify(null, Buffer.from(base), key, Buffer.from(h.signature.slice(6, -1), 'base64')))
 }
 
-export async function edge(t, { refuseFirst = false, missingKeys = false, onBatch } = {}) {
+export async function edge(t, { refuseFirst = false, missingKeys = false, onBatch, firstStatus } = {}) {
   const credential = randomUUID()
   const node = randomUUID()
   const hash = randomBytes(32)
@@ -81,7 +81,9 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
     assert.equal(batch.version, 3)
     assert.ok(batch.spans.length)
     attempts.push({ id: req.headers['idempotency-key'], digest: req.headers['content-digest'] })
-    if (refuseFirst && attempts.length === 1) return res.writeHead(401).end()
+    if (attempts.length === 1 && (firstStatus || refuseFirst)) {
+      return res.writeHead(firstStatus ?? 401, { location: '/refused' }).end()
+    }
     for (const { span, sealed } of batch.spans) {
       assert.ok(sealed.length > 16)
       spans.push(span)
