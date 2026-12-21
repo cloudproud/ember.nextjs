@@ -18,7 +18,7 @@ const schema = protobuf.parse(`syntax = "proto3";
     bytes traceId = 3; bytes spanId = 4; bytes parentSpanId = 5; uint32 flags = 6; int32 kind = 7;
     int32 status = 10; string nameHash = 12; repeated Attribute attributes = 15;
   }
-  message Attribute { string key = 1; string value = 2; }
+  message Attribute { string key = 1; string value = 2; string hash = 3; }
 `).root
 const pem = generateKeyPairSync('rsa', { modulusLength: 3072 }).publicKey.export({ type: 'spki', format: 'pem' })
 

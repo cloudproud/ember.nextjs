@@ -7,7 +7,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 1. Install in your private service repository with an account that can read this repository:
 
    ```sh
-   npm install github:cloudproud/ember.nextjs#v0.4.0
+   npm install github:cloudproud/ember.nextjs#v0.5.0
    ```
 
    Git installs run `prepare` to bundle the SDK. No Rust toolchain is required. If the Vercel builder cannot access the private repository, run `npm ci && npm pack` in this SDK checkout and install the tarball from a `vendor/` folder committed to your **private** service repository.
@@ -27,7 +27,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
 4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. Missing or invalid configuration leaves the service running without an active sensor.
 
-**Runtime:** Node.js 22.2+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
+**Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
 
 ## Upgrading from 0.3
 
@@ -37,9 +37,13 @@ If you already exported `register` and `onRequestError`, keep those exports. Set
 
 Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
 
-Route templates and the RSC flag depend on Next.js internal match metadata. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. There are no automatic framework-internal rendering spans or third-party driver spans. No bodies, arguments, cookies, raw URLs, SQL text or stack traces are copied. Only use structural labels for service names, actions and selectors.
+Route templates and the RSC flag depend on Next.js internal match metadata. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces.
 
-To distinguish Server Actions on the same route, wrap the work inside an action with a **static** label. This adds an internal child span, not a separate HTTP route. Without this optional helper, the HTTP request is still captured.
+### Server Actions
+
+No action wrappers are required. Ember times actual App Router action executions, including form and JavaScript submissions, and parents their database and outbound HTTP calls beneath them. A POST or `Next-Action` header alone never counts as execution. The label comes from a confirmed server manifest entry when available. It is generic when a lookup is ambiguous or unavailable, including plain form submissions on Next.js 15 with a frozen manifest. Labels are hashed; generated identities can change across builds. Action tracking depends on Next.js internal async stores and may be unavailable on other versions. Calls to ordinary functions outside the action dispatcher are not Server Actions.
+
+Use `traceAction` only to supply a stable, **static** label or when automatic instrumentation isn't available. It labels the active action without creating a duplicate.
 
 ```ts
 import { traceAction } from '@cloudproud/ember-nextjs/action'
@@ -50,7 +54,17 @@ export async function saveOrder(form: FormData) {
 }
 ```
 
-Wrap database or RPC calls explicitly when you need operation-level detail. Use `{ rpc: 'grpc' }` for an RPC system or static database selectors as below:
+### Databases
+
+Ember automatically observes supported drivers under an active request. It uses the service's own installed drivers, not SDK dependencies.
+
+- PostgreSQL `pg` 8, including pools and Prisma's `@prisma/adapter-pg` through `pg`. MySQL and MariaDB `mysql2` 3 query and execute calls.
+- MongoDB `mongodb` 7 collection operations and initial cursor execution (not every fetched batch). Redis `ioredis` 5 commands.
+- ORMs are covered only through a supported instrumented driver, not a separate engine or HTTP database proxy. Private bundled copies may not expose their methods; recent `mysql2` and `ioredis` versions also publish Node diagnostics. Older bundled drivers may require `serverExternalPackages`.
+
+Database spans include system, recognized operation, timing, outcome and available peer metadata. For PostgreSQL and MySQL the shared Ember SQL parser normalizes statements up to 8 KiB before enqueue. Oversized or incomplete statements omit the template. The platform sees a keyed template hash and sealed evidence, not readable SQL. Ember does not collect bound parameters, results, MongoDB documents or Redis arguments. Database, peer and connection identifiers are not readable selectors.
+
+For unsupported clients or RPC, `traceClient` accepts static selectors. A manual database span suppresses nested automatic database spans:
 
 ```ts
 import { traceClient } from '@cloudproud/ember-nextjs/action'
@@ -62,6 +76,6 @@ The SDK enqueues locally (4 MiB or 8192 spans, including the batch in flight). T
 
 ## Development
 
-Run `npm ci && make test` with Node.js 22.2+ and tar. Tests exercise enrollment, signature verification, sealed batches, re-enrollment, overload, Vercel's request lifecycle and a packed production Next.js App Router fixture. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
+Run `npm ci && make test` with Node.js 22.3+, tar and Docker Compose. The production Next.js fixture starts temporary PostgreSQL, MariaDB, MongoDB and Redis instances. `npm test` runs the driver, privacy, transport and Vercel lifecycle tests without Docker. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
 
-Maintainers: `make core EMBER_DIR=/path/to/ember-v1` runs the Go SDK's `wasm` target and refreshes the checked-in WASM and protobuf descriptors together. Use a matching Ember checkout with the Rust `wasm32-wasip1` target. Rebuild and test before tagging a release.
+Maintainers: `make core EMBER_DIR=/path/to/ember-v1` refreshes the Go SDK's WASM producer, the SQL parser compiled from `detect` and the protobuf descriptors together. Use a matching Ember checkout with the Rust `wasm32-wasip1` target. Rebuild and test before tagging a release.

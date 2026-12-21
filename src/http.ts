@@ -3,6 +3,7 @@ import { subscribe } from 'node:diagnostics_channel'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
 import type { Queue } from './processor.js'
 import { active, remoteParent, Span } from './span.js'
+import { rememberAction } from './server-actions.js'
 
 const nextMeta = Symbol.for('NextInternalRequestMeta')
 interface NextRequest extends IncomingMessage {
@@ -66,6 +67,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const header = request.headers.traceparent
     const root = new Span('request', 2, typeof header === 'string' ? remoteParent(header) : undefined)
     root.method(request.method)
+    if (request.method === 'POST') rememberAction(root, request.headers['next-action'])
     // Each dispatch (including keep-alive) replaces the context for new work.
     context.enterWith(root)
     requests.set(request, { root, initial: invocation() })

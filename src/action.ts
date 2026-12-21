@@ -19,6 +19,11 @@ async function runSpan<T>(span: Span, run: () => Promise<T>): Promise<T> {
 export async function traceAction<T>(name: string, run: () => Promise<T>): Promise<T> {
   const parent = active()
   if (!parent || !/^[A-Za-z_][A-Za-z0-9._-]{0,95}$/.test(name)) return run()
+  // An existing wrapper labels Next's execution instead of creating a second span.
+  if (parent.kind === 1 && parent.name.startsWith('action:')) {
+    parent.name = `action:${name}`
+    return run()
+  }
   return runSpan(new Span(`action:${name}`, 1, parent), run)
 }
 

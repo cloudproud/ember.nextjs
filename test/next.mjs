@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { edge } from './edge.mjs'
@@ -15,7 +16,23 @@ const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' }
 delete env.VERCEL
 delete env.EMBER_KEY
 
-test('packed SDK in production Next.js: dynamic route, outgoing fetch and Server Action', { timeout: 90000 }, async t => {
+function databases(t) {
+  const password = randomBytes(18).toString('hex')
+  const compose = (...args) => execFileSync('docker', [
+    'compose', '-p', `ember-next-${process.pid}`, '-f', 'test/databases.yml', ...args,
+  ], { encoding: 'utf8', env: { ...process.env, DB_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] })
+  t.after(() => compose('down', '-v', '--timeout', '1'))
+  compose('up', '-d', '--wait', '--wait-timeout', '65')
+  const port = (service, internal) => Number(compose('port', service, internal).trim().split(':').at(-1))
+  return {
+    TEST_PG: `postgres://postgres:${password}@127.0.0.1:${port('postgres', '5432')}/postgres`,
+    TEST_MYSQL: `mysql://root:${password}@127.0.0.1:${port('mysql', '3306')}/mysql`,
+    TEST_MONGO: `mongodb://ember:${password}@127.0.0.1:${port('mongo', '27017')}/admin`,
+    TEST_REDIS: `redis://:${password}@127.0.0.1:${port('redis', '6379')}`,
+  }
+}
+
+test('packed Next.js: automatic form and fetch actions, databases and HTTP calls', { timeout: 120000 }, async t => {
   const target = resolve(cwd, 'node_modules/@cloudproud/ember-nextjs')
   mkdirSync(target, { recursive: true })
   const archive = execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], { encoding: 'utf8' }).trim()
@@ -27,7 +44,7 @@ test('packed SDK in production Next.js: dynamic route, outgoing fetch and Server
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
   const { key, spans, registrations } = await edge(t, { onBatch: batch => {
-    if (batch.some(post)) received.resolve()
+    if (batch.filter(post).length === 4) received.resolve()
   } })
   const server = createServer(async (req, res) => {
     let body = ''
@@ -41,7 +58,7 @@ test('packed SDK in production Next.js: dynamic route, outgoing fetch and Server
   const local = `http://127.0.0.1:${server.address().port}`
   const child = spawn(process.execPath, [next, 'start', '--hostname', '0.0.0.0', '--port', '0'], {
     cwd, stdio: ['ignore', 'pipe', 'inherit'], env: {
-      ...env, INVENTORY_URL: `${local}/inventory`, EMBER_SERVICE_NAME: 'shop',
+      ...env, ...databases(t), INVENTORY_URL: `${local}/inventory`, EMBER_SERVICE_NAME: 'shop',
       EMBER_KEY: key,
     },
   })
@@ -57,14 +74,28 @@ test('packed SDK in production Next.js: dynamic route, outgoing fetch and Server
   const response = await fetch(`${base}/orders/private-value?secret=private-value`)
   assert.deepEqual(await response.json(), { id: 'private-value', stock: 'available' })
   const page = await (await fetch(base)).text()
-  const id = page.match(/name="(\$ACTION_ID_[^"]+)"/)?.[1]
-  assert.ok(id, 'missing action form field')
+  const [id, lookup, fail] = Array.from(page.matchAll(/name="(\$ACTION_ID_[^"]+)"/g), match => match[1])
+  assert.ok(id && lookup && fail, 'missing action form fields')
   const form = new FormData()
   form.set(id, '')
   form.set('order', 'private-value')
   const result = await fetch(base, { method: 'POST', headers: { origin: base }, body: form })
   assert.equal(result.status, 200)
   assert.equal(saved, 'private-value')
+  const invoke = field => fetch(base, {
+    method: 'POST', headers: { origin: base, 'next-action': field.slice('$ACTION_ID_'.length), accept: 'text/x-component' },
+    body: '[]',
+  })
+  const flight = await invoke(lookup)
+  assert.equal(flight.status, 200)
+  assert.match(await flight.text(), /looked up/)
+  const ordinary = new FormData()
+  ordinary.set('order', 'private-value')
+  const plain = await fetch(`${base}/orders/private-value`, { method: 'POST', body: ordinary })
+  assert.equal(plain.status, 405)
+  const failure = await invoke(fail)
+  assert.equal(failure.status, 500)
+  await failure.text()
   const timer = setTimeout(() => received.reject(new Error(`Missing action; received ${spans.length} spans`)), 8000)
   t.after(() => clearTimeout(timer))
   await received.promise
@@ -72,7 +103,27 @@ test('packed SDK in production Next.js: dynamic route, outgoing fetch and Server
   const root = spans.find(s => s.kind === 2 && s.attributes.some(a => a.key === 'http.route' && a.value === '/orders/[id]'))
   assert.ok(root, 'missing dynamic route template')
   assert.ok(spans.some(s => s.traceId.equals(root.traceId) && s.kind === 3 && s.attributes.some(a => a.key === 'http.request.method')))
-  const action = spans.find(post)
-  const outbound = spans.find(s => s.traceId.equals(action.traceId) && s.kind === 3)
-  assert.ok(spans.some(s => s.kind === 1 && s.spanId.equals(outbound.parentSpanId) && s.nameHash))
+  const [saveRoot, lookupRoot, plainRoot, failedRoot] = spans.filter(post)
+  const children = parent => spans.filter(s => s.flags === 0x101 && s.traceId.equals(parent.traceId) && s.parentSpanId.equals(parent.spanId))
+  const [save] = children(saveRoot)
+  const [lookupAction] = children(lookupRoot)
+  assert.equal(save?.kind, 1)
+  assert.equal(lookupAction?.kind, 1)
+  assert.notEqual(save.nameHash, lookupAction.nameHash)
+  assert.equal(children(plainRoot).length, 0)
+  assert.ok(children(failedRoot).some(s => s.kind === 1 && s.status === 2))
+  const field = (span, key) => span.attributes.find(a => a.key === key)
+  const clients = parent => children(parent).map(s => {
+    assert.equal(s.kind, 3)
+    assert.equal(s.status, 0)
+    const db = field(s, 'db.system.name')?.value
+    if (!db) return field(s, 'http.request.method')?.value
+    if (db === 'postgresql' || db === 'mysql') {
+      const template = field(s, 'db.query.template')
+      assert.ok(template?.hash && !template.value)
+    }
+    return `${db}:${field(s, 'db.operation.name')?.value}`
+  }).sort()
+  assert.deepEqual(clients(save), ['POST', 'postgresql:SELECT'])
+  assert.deepEqual(clients(lookupAction), ['mongodb:FIND', 'mysql:SELECT', 'postgresql:SELECT', 'redis:GET'])
 })

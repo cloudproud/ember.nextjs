@@ -1,16 +1,28 @@
 {
   "name": "@cloudproud/ember-nextjs",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Server-side Ember instrumentation for Next.js on Vercel and self-hosted Node.js",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nextjs",
-  "publishConfig": { "access": "restricted" },
+  "publishConfig": {
+    "access": "restricted"
+  },
   "type": "module",
-  "engines": { "node": ">=22.2" },
-  "files": ["dist"],
+  "engines": {
+    "node": ">=22.3"
+  },
+  "files": [
+    "dist"
+  ],
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./action": { "types": "./dist/action.d.ts", "default": "./dist/action.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./action": {
+      "types": "./dist/action.d.ts",
+      "default": "./dist/action.js"
+    }
   },
   "scripts": {
     "build": "tsc && node build.mjs",
@@ -19,9 +31,14 @@
     "test:next": "npm run build && node --test test/next.mjs"
   },
   "devDependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
     "@types/node": "^22.20.8",
     "esbuild-wasm": "^0.28.2",
+    "ioredis": "^5.11.1",
+    "mongodb": "^7.10.1",
+    "mysql2": "^3.27.0",
     "next": "^16.5.3",
+    "pg": "^8.23.1",
     "protobufjs": "^8.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

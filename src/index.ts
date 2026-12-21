@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { observeHttp } from './http.js'
+import { observeDatabases } from './drivers.js'
+import { observeActions } from './server-actions.js'
 import { openQueue } from './processor.js'
 import { active, install, sensor, Span } from './span.js'
 
@@ -11,6 +13,10 @@ export function register() {
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context })
   observeHttp(queue, context)
+  const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
+  if (!load) return
+  observeActions(load)
+  observeDatabases(load)
 }
 
 export function getStats() {

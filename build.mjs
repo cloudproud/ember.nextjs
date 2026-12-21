@@ -1,5 +1,5 @@
 import { build } from 'esbuild-wasm'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import pkg from './package.json' with { type: 'json' }
 
 // A self-contained worker survives Next.js bundling and Vercel file tracing.
@@ -10,4 +10,5 @@ const result = await build({
   define: { SDK_VERSION: JSON.stringify(pkg.version) },
 })
 writeFileSync('dist/worker-source.js', `export default ${JSON.stringify(result.outputFiles[0].text)}\n`)
+writeFileSync('dist/sql-source.js', `export default '${readFileSync('src/sql.wasm').toString('base64')}'\n`)
 rmSync('dist/worker', { recursive: true, force: true })
