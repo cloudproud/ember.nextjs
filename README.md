@@ -99,6 +99,8 @@ The SDK enqueues locally (4 MiB or 8192 spans and events, including the batch in
 
 ## Development
 
-Run `npm ci && make test` with Node.js 22.3+, tar and Docker Compose. The production Next.js fixture starts temporary PostgreSQL, MariaDB, MongoDB and Redis instances. `npm test` runs the driver, privacy, transport and Vercel lifecycle tests without Docker. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
+Run `npm ci && make lint test` with Node.js 22.3+, tar and Docker Compose. The production Next.js fixture starts temporary PostgreSQL, MariaDB, MongoDB and Redis instances. `npm test` runs the driver, privacy, transport and Vercel lifecycle tests without Docker. The test receiver is local, not a hosted Vercel deployment or production Ember tenant.
 
-Maintainers: `make core EMBER_DIR=/path/to/ember-v1` refreshes the Go SDK's WASM producer, the SQL parser compiled from `detect` and the protobuf descriptors together. Use a matching Ember checkout with the Rust `wasm32-wasip1` target. Rebuild and test before tagging a release.
+The checked-in WASM producer, SQL parser and protobuf descriptors come from the [Ember runtime](https://github.com/cloudproud/ember.runtime/releases) pinned by `runtime.version` and `runtime.sha256`. To update them, run `make runtime-update VERSION=vX.Y.Z` with Cosign installed, then `make core`, and commit the pins and inputs together. `make check-runtime` fails when they differ. Set `RUNTIME_SOURCE` to the absolute path of a local release directory to use its files instead of downloading them.
+
+Pushing a `vX.Y.Z` tag that matches `package.json` creates the GitHub release once the tests pass, with the npm tarball and `SHA256SUMS`.
