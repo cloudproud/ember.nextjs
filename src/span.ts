@@ -8,6 +8,8 @@ const installed = Symbol.for('@cloudproud/ember-nextjs.sensor')
 interface Sensor {
   queue: Queue
   context: AsyncLocalStorage<Span>
+  /** Called after enqueueing work that started after its response. */
+  flushLate?(): void
 }
 const runtime = globalThis as typeof globalThis & { [installed]?: Sensor }
 
@@ -19,9 +21,13 @@ export function install(value: Sensor) {
   runtime[installed] = value
 }
 
+// Work started after the response still belongs to its request, but Ember joins
+// a trace about six seconds after receiving its root. Later work has no trace.
+const linger = 5_000_000_000n
+
 export function active() {
   const span = sensor()?.context.getStore()
-  if (span && !span.endTimeUnixNano) return span
+  if (span && (!span.endTimeUnixNano || BigInt(now()) - BigInt(span.endTimeUnixNano) < linger)) return span
 }
 
 interface Parent {
@@ -52,6 +58,7 @@ type Attribute = { key: string; value: { stringValue: string } | { intValue: str
 export class Span {
   readonly traceId: string
   readonly spanId = randomBytes(8).toString('base64')
+  readonly #late: boolean
   readonly parentSpanId?: string
   readonly flags: number
   readonly attributes: Attribute[] = []
@@ -59,9 +66,10 @@ export class Span {
   endTimeUnixNano?: string
   status = { code: 0 }
 
-  constructor(public name: string, readonly kind: 1 | 2 | 3, parent?: Parent) {
+  constructor(public name: string, readonly kind: 1 | 2 | 3 | 4, parent?: Parent) {
     this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
     this.parentSpanId = parent?.spanId
+    this.#late = parent instanceof Span && !!parent.endTimeUnixNano
     // A SERVER span with a parent starts a new invocation across the network.
     this.flags = !parent ? 1 : kind === 2 ? 0x301 : 0x101
   }
@@ -81,8 +89,9 @@ export class Span {
     if (typeof rsc === 'boolean') this.attributes.push({ key: 'next.rsc', value: { boolValue: rsc } })
   }
 
+  // An absolute path names a database's unix socket.
   peer(host: string, protocol: string, port?: number) {
-    if (/^[a-zA-Z0-9.:[\]_-]{1,253}$/.test(host)) this.text('server.address', host)
+    if (/^(?:[a-zA-Z0-9.:[\]_-]{1,253}|\/[^\x00-\x1f\x7f]{1,480})$/.test(host)) this.text('server.address', host)
     if (port && Number.isInteger(port) && port > 0 && port <= 65535) {
       this.attributes.push({ key: 'server.port', value: { intValue: String(port) } })
     }
@@ -97,5 +106,6 @@ export class Span {
     }
     if (failed) this.status.code = 2
     queue.enqueue(this)
+    if (this.#late) sensor()?.flushLate?.()
   }
 }

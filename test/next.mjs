@@ -73,6 +73,13 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   assert.ok(base, 'Next.js did not start')
   const response = await fetch(`${base}/orders/private-value?secret=private-value`)
   assert.deepEqual(await response.json(), { id: 'private-value', stock: 'available' })
+  for (const [path, status] of [
+    ['/legacy/private-value', 200], ['/legacy/gone', 404], ['/legacy/broken', 500], ['/private-value', 404], ['/receipts', 200],
+  ]) {
+    const reply = await fetch(base + path)
+    await reply.text()
+    assert.equal(reply.status, status)
+  }
   const page = await (await fetch(base)).text()
   const [id, lookup, fail] = Array.from(page.matchAll(/name="(\$ACTION_ID_[^"]+)"/g), match => match[1])
   assert.ok(id && lookup && fail, 'missing action form fields')
@@ -103,6 +110,13 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   const root = spans.find(s => s.kind === 2 && s.attributes.some(a => a.key === 'http.route' && a.value === '/orders/[id]'))
   assert.ok(root, 'missing dynamic route template')
   assert.ok(spans.some(s => s.traceId.equals(root.traceId) && s.kind === 3 && s.attributes.some(a => a.key === 'http.request.method')))
+  // An error or not-found page keeps the route that led to it; an unmatched path has none.
+  const routes = spans.filter(s => s.kind === 2).map(s => s.attributes.find(a => a.key === 'http.route')?.value)
+  assert.equal(routes.filter(route => route === '/legacy/[id]').length, 3)
+  assert.equal(routes.filter(route => route === undefined).length, 1)
+  assert.ok(!routes.includes('/_error') && !routes.includes('/_not-found'))
+  const receipt = spans.find(s => s.kind === 2 && s.attributes.some(a => a.value === '/receipts'))
+  assert.ok(spans.some(s => s.kind === 3 && s.parentSpanId.equals(receipt.spanId)), 'missing work after the response')
   const [saveRoot, lookupRoot, plainRoot, failedRoot] = spans.filter(post)
   const children = parent => spans.filter(s => s.flags === 0x101 && s.traceId.equals(parent.traceId) && s.parentSpanId.equals(parent.spanId))
   const [save] = children(saveRoot)

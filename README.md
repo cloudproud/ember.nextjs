@@ -36,9 +36,9 @@ If you already exported `register` and `onRequestError`, keep those exports. Set
 
 ## What gets sent
 
-Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
+Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Work that starts within five seconds after the response, such as `after()`, still belongs to its request. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
 
-Route templates and the RSC flag depend on Next.js internal match metadata. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces.
+Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces.
 
 ### Server Actions
 
@@ -63,9 +63,9 @@ Ember automatically observes supported drivers under an active request. It uses 
 - MongoDB `mongodb` 7 collection operations and initial cursor execution (not every fetched batch). Redis `ioredis` 5 commands.
 - ORMs are covered only through a supported instrumented driver, not a separate engine or HTTP database proxy. Private bundled copies may not expose their methods; recent `mysql2` and `ioredis` versions also publish Node diagnostics. Older bundled drivers may require `serverExternalPackages`.
 
-Database spans include system, recognized operation, timing, outcome and available peer metadata. For PostgreSQL and MySQL the shared Ember SQL parser normalizes statements up to 8 KiB before enqueue. Oversized or incomplete statements omit the template. The platform sees a keyed template hash and sealed evidence, not readable SQL. Ember does not collect bound parameters, results, MongoDB documents or Redis arguments. Database, peer and connection identifiers are not readable selectors.
+Database spans include system, recognized operation, timing, outcome and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. For PostgreSQL and MySQL the shared Ember SQL parser normalizes statements up to 8 KiB before enqueue. Oversized or incomplete statements omit the template. The platform sees a keyed template hash and sealed evidence, not readable SQL. Ember does not collect bound parameters, results, MongoDB documents or Redis arguments. Database, peer and connection identifiers are not readable selectors.
 
-For unsupported clients or RPC, `traceClient` accepts static selectors. A manual database span suppresses nested automatic database spans:
+For unsupported clients, RPC or queue publishes (`{ queue: 'kafka' }`), `traceClient` accepts static selectors. A manual database span suppresses nested automatic database spans:
 
 ```ts
 import { traceClient } from '@cloudproud/ember-nextjs/action'

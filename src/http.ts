@@ -1,5 +1,6 @@
 import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
+import type { EventEmitter } from 'node:events'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
 import type { Queue } from './processor.js'
 import { active, remoteParent, Span } from './span.js'
@@ -7,7 +8,11 @@ import { rememberAction } from './server-actions.js'
 
 const nextMeta = Symbol.for('NextInternalRequestMeta')
 interface NextRequest extends IncomingMessage {
-  [nextMeta]?: { match?: { definition?: { pathname?: string } }; isRSCRequest?: boolean }
+  [nextMeta]?: NextMeta
+}
+interface NextMeta {
+  match?: { definition?: { pathname?: string } }
+  isRSCRequest?: boolean
 }
 interface ServerEvent {
   request: NextRequest
@@ -25,6 +30,11 @@ const vercel = Symbol.for('@vercel/request-context')
 const next = Symbol.for('@next/request-context')
 const platform = globalThis as typeof globalThis & {
   [key in typeof vercel | typeof next]?: { get(): Invocation | undefined }
+}
+
+// A serverless runtime can freeze between requests, before the queue's next batch.
+export function keepAlive(queue: Queue, scope = invocation()) {
+  scope?.waitUntil?.(queue.forceFlush())
 }
 
 function invocation() {
@@ -60,8 +70,46 @@ function onRouterReady(begin: (request: NextRequest) => void) {
   Object.defineProperty(proto, nextMeta, { set, configurable: true })
 }
 
+// Node 24 delivers a body's later chunks and the end of a slow response outside
+// the request's context. Restore it for listeners that have none.
+function keepContext(emitter: EventEmitter, context: AsyncLocalStorage<Span>, root: Span) {
+  const emit = emitter.emit
+  emitter.emit = function (...args) {
+    return context.getStore() ? emit.apply(this, args) : context.run(root, () => emit.apply(this, args))
+  }
+}
+
+// A ClientRequest doesn't expose its port. Node's Host header names one that isn't
+// the default; for a service's own Host header, use the connected socket.
+function peer(span: Span, request: ClientRequest) {
+  const { host, protocol, socketPath } = request as ClientRequest & { socketPath?: string }
+  if (socketPath) return
+  const target = URL.parse(`${protocol}//${request.getHeader('host')}`)
+  const same = target?.hostname.replace(/^\[|\]$/g, '') === host.replace(/^\[|\]$/g, '').toLowerCase()
+  span.peer(host, protocol, same ? Number(target?.port) : request.socket?.remotePort)
+}
+
+// To render an error or not-found page, Next replaces the match of the route that
+// failed. Keep the last match that isn't such a page; without one, nothing matched.
+const statusPage = /^\/(?:_error|_not-found|_global-error|404|500)$/
+function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) => void) {
+  function watch(meta: NextMeta) {
+    let match = meta.match
+    matched(match)
+    Object.defineProperty(meta, 'match', {
+      get: () => match, set(value) { matched(match = value) }, enumerable: true, configurable: true,
+    })
+  }
+  const meta = request[nextMeta]
+  if (meta) return watch(meta)
+  Object.defineProperty(request, nextMeta, { configurable: true, set(value: NextMeta) {
+    Object.defineProperty(this, nextMeta, { value, writable: true, enumerable: true, configurable: true })
+    try { watch(value) } catch { /* leave Next's own metadata intact */ }
+  } })
+}
+
 export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
-  const requests = new WeakMap<NextRequest, { root: Span; initial?: Invocation }>()
+  const requests = new WeakMap<NextRequest, { root: Span; initial?: Invocation; route?: string }>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
     const header = request.headers.traceparent
@@ -70,23 +118,30 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     if (request.method === 'POST') rememberAction(root, request.headers['next-action'])
     // Each dispatch (including keep-alive) replaces the context for new work.
     context.enterWith(root)
-    requests.set(request, { root, initial: invocation() })
+    keepContext(request, context, root)
+    const current: { root: Span; initial?: Invocation; route?: string } = { root, initial: invocation() }
+    requests.set(request, current)
+    watchMatch(request, match => {
+      const pathname = match?.definition?.pathname
+      if (pathname && !statusPage.test(pathname)) current.route = pathname
+    })
   }
   function complete({ request, response }: ServerEvent) {
     const current = requests.get(request)
     if (!current) return
     requests.delete(request)
-    const { root, initial } = current
+    const { root, initial, route } = current
     // Never substitute the actual URL, query, invokePath or request headers.
-    const meta = request[nextMeta]
-    root.route(meta?.match?.definition?.pathname, meta?.isRSCRequest)
+    // Interception markers such as (.) are outside the platform's route alphabet.
+    root.route(route?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
-    const scope = initial ?? invocation()
-    scope?.waitUntil?.(queue.forceFlush())
+    keepAlive(queue, initial)
   }
   onRouterReady(begin)
   listen<ServerEvent>('http.server.request.start', event => {
     begin(event.request)
+    const root = active()
+    if (root) keepContext(event.response, context, root)
     event.response.once('close', () => {
       if (!event.response.writableFinished) {
         try { complete(event) } catch { /* disconnected request */ }
@@ -107,7 +162,6 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
       const origin = typeof request.origin === 'string' ? URL.parse(request.origin) : request.origin
       if (origin) span.peer(origin.hostname, origin.protocol, Number(origin.port))
     } else {
-      span.peer(request.host, request.protocol, request.socket?.remotePort)
       request.once('close', () => end({ request }))
     }
     clients.set(request, span)
@@ -116,6 +170,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const span = clients.get(request)
     if (!span || (response?.statusCode && response.statusCode < 200 && response.statusCode !== 101)) return
     clients.delete(request)
+    if (!('origin' in request)) peer(span, request)
     span.finish(queue, !response, response?.statusCode)
   }
   listen('undici:request:create', start)

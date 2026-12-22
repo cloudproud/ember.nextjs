@@ -1,8 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { Worker } from 'node:worker_threads'
+import { traceClient } from '@cloudproud/ember-nextjs/action'
+import { keepAlive } from '../dist/http.js'
+import { install, Span } from '../dist/span.js'
 import { edge } from './edge.mjs'
 
 test('concurrent requests keep separate actions, clients, errors and Vercel flushes', { timeout: 10000 }, async t => {
@@ -47,4 +51,23 @@ test('concurrent requests keep separate actions, clients, errors and Vercel flus
     assert.equal(client.attributes.find(a => a.key === 'http.request.method').value, 'GET')
     assert.equal(root.attributes.some(a => a.key === 'http.route'), false)
   }
+})
+
+test('work after the response keeps the invocation alive until its own spans are flushed', async t => {
+  const platform = Symbol.for('@vercel/request-context')
+  const deferred = []
+  globalThis[platform] = { get: () => ({ waitUntil(work) { deferred.push(work) } }) }
+  t.after(() => { delete globalThis[platform] })
+  const queued = []
+  const queue = { enqueue(span) { queued.push(span) }, async forceFlush() { return queued.splice(0) } }
+  const context = new AsyncLocalStorage()
+  install({ queue, context, flushLate: () => keepAlive(queue) })
+  const root = new Span('request', 2)
+  const query = () => context.run(root, () => traceClient({ db: 'postgresql', operation: 'INSERT' }, async () => {}))
+  await query()
+  root.finish(queue)
+  assert.equal(deferred.length, 0)
+  await query()
+  assert.equal(deferred.length, 1)
+  assert.equal((await deferred[0]).at(-1).parentSpanId, root.spanId)
 })
