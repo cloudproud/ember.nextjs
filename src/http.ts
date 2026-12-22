@@ -2,6 +2,7 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
+import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, Span } from './span.js'
 import { rememberAction } from './server-actions.js'
@@ -25,6 +26,12 @@ interface ClientEvent {
 
 interface Invocation {
   waitUntil?: (work: Promise<void>) => void
+}
+interface Current {
+  root: Span
+  initial?: Invocation
+  route?: string
+  size?: () => number
 }
 const vercel = Symbol.for('@vercel/request-context')
 const next = Symbol.for('@next/request-context')
@@ -108,8 +115,8 @@ function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) =>
   } })
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
-  const requests = new WeakMap<NextRequest, { root: Span; initial?: Invocation; route?: string }>()
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events = false) {
+  const requests = new WeakMap<NextRequest, Current>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
     const header = request.headers.traceparent
@@ -119,7 +126,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     // Each dispatch (including keep-alive) replaces the context for new work.
     context.enterWith(root)
     keepContext(request, context, root)
-    const current: { root: Span; initial?: Invocation; route?: string } = { root, initial: invocation() }
+    const current: Current = { root, initial: invocation() }
     requests.set(request, current)
     watchMatch(request, match => {
       const pathname = match?.definition?.pathname
@@ -130,18 +137,23 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>) {
     const current = requests.get(request)
     if (!current) return
     requests.delete(request)
-    const { root, initial, route } = current
+    const { root, initial, route, size } = current
     // Never substitute the actual URL, query, invokePath or request headers.
     // Interception markers such as (.) are outside the platform's route alphabet.
     root.route(route?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
+    const event = size && httpEvent(root, request, response, size())
+    if (event) queue.enqueue(event)
     keepAlive(queue, initial)
   }
   onRouterReady(begin)
   listen<ServerEvent>('http.server.request.start', event => {
     begin(event.request)
-    const root = active()
-    if (root) keepContext(event.response, context, root)
+    const current = requests.get(event.request)
+    if (current) {
+      keepContext(event.response, context, current.root)
+      if (events) current.size = countBody(event.response)
+    }
     event.response.once('close', () => {
       if (!event.response.writableFinished) {
         try { complete(event) } catch { /* disconnected request */ }

@@ -66,7 +66,7 @@ export class Span {
   endTimeUnixNano?: string
   status = { code: 0 }
 
-  constructor(public name: string, readonly kind: 1 | 2 | 3 | 4, parent?: Parent) {
+  constructor(public name: string, readonly kind: 1 | 2 | 3 | 4 | 5, parent?: Parent) {
     this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
     this.parentSpanId = parent?.spanId
     this.#late = parent instanceof Span && !!parent.endTimeUnixNano

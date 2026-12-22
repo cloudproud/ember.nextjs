@@ -43,7 +43,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   let saved
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
-  const { key, spans, registrations } = await edge(t, { onBatch: batch => {
+  const { key, spans, events, registrations } = await edge(t, { onBatch: batch => {
     if (batch.filter(post).length === 4) received.resolve()
   } })
   const server = createServer(async (req, res) => {
@@ -59,7 +59,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   const child = spawn(process.execPath, [next, 'start', '--hostname', '0.0.0.0', '--port', '0'], {
     cwd, stdio: ['ignore', 'pipe', 'inherit'], env: {
       ...env, ...databases(t), INVENTORY_URL: `${local}/inventory`, EMBER_SERVICE_NAME: 'shop',
-      EMBER_KEY: key,
+      EMBER_KEY: key, EMBER_HTTP_EVENTS: '1',
     },
   })
   t.after(() => { child.kill() })
@@ -76,7 +76,8 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   for (const [path, status] of [
     ['/legacy/private-value', 200], ['/legacy/gone', 404], ['/legacy/broken', 500], ['/private-value', 404], ['/receipts', 200],
   ]) {
-    const reply = await fetch(base + path)
+    // Next.js would compress even the short receipt.
+    const reply = await fetch(base + path, { headers: { 'accept-encoding': 'identity' } })
     await reply.text()
     assert.equal(reply.status, status)
   }
@@ -115,6 +116,13 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   assert.equal(routes.filter(route => route === '/legacy/[id]').length, 3)
   assert.equal(routes.filter(route => route === undefined).length, 1)
   assert.ok(!routes.includes('/_error') && !routes.includes('/_not-found'))
+  // Each event names its server span and that span's route, without a path or a client value.
+  const legacy = events.filter(e => e.operation === 'GET /legacy/[id]')
+  assert.deepEqual(legacy.map(e => [e.outcome, e.unmatched]), [['200', false], ['404', false], ['500', false]])
+  assert.deepEqual(events.filter(e => e.unmatched).map(e => [e.operation, e.outcome]).sort(), [['GET /{unmatched}', '404'], ['POST /orders/[id]', '405']])
+  const sent = events.find(e => e.operation === 'GET /receipts')
+  assert.equal(sent.local.fields.find(f => f.key === 'response.size').raw, String('"sent"'.length))
+  for (const event of events) assert.ok(spans.some(s => s.kind === 2 && s.spanId.toString('hex') === event.spanId))
   const receipt = spans.find(s => s.kind === 2 && s.attributes.some(a => a.value === '/receipts'))
   assert.ok(spans.some(s => s.kind === 3 && s.parentSpanId.equals(receipt.spanId)), 'missing work after the response')
   const [saveRoot, lookupRoot, plainRoot, failedRoot] = spans.filter(post)

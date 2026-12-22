@@ -12,7 +12,11 @@ const schema = protobuf.parse(`syntax = "proto3";
     string node = 1; map<string,string> params = 3; string credential = 4; bytes publicKey = 5; string kind = 6;
   }
   message Registered { string id = 1; string node = 2; bytes hash = 3; string pem = 4; uint32 version = 5; }
-  message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated Item spans = 12; }
+  message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated SealedEvent events = 11; repeated Item spans = 12; }
+  message SealedEvent { Observation observation = 2; bytes sealed = 4; }
+  message Observation { string source = 5; string operation = 6; bool unmatched = 7; string traceId = 8; string spanId = 9; string outcome = 15; Scope local = 17; }
+  message Scope { repeated Field fields = 1; }
+  message Field { string key = 1; string raw = 5; }
   message Item { Span span = 2; bytes sealed = 5; }
   message Span {
     bytes traceId = 3; bytes spanId = 4; bytes parentSpanId = 5; uint32 flags = 6; int32 kind = 7;
@@ -52,6 +56,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const registrations = []
   const attempts = []
   const spans = []
+  const events = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -79,7 +84,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
     assert.equal(batch.sealId.length, 16)
     assert.equal(batch.wrapped.length, 384)
     assert.equal(batch.version, 3)
-    assert.ok(batch.spans.length)
+    assert.ok(batch.spans.length + batch.events.length)
     attempts.push({ id: req.headers['idempotency-key'], digest: req.headers['content-digest'] })
     if (attempts.length === 1 && (firstStatus || refuseFirst)) {
       return res.writeHead(firstStatus ?? 401, { location: '/refused' }).end()
@@ -87,6 +92,10 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
     for (const { span, sealed } of batch.spans) {
       assert.ok(sealed.length > 16)
       spans.push(span)
+    }
+    for (const { observation, sealed } of batch.events) {
+      assert.ok(sealed.length > 16)
+      events.push(observation)
     }
     res.writeHead(204).end()
     onBatch?.(spans)
@@ -101,5 +110,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, registrations, attempts }
 }

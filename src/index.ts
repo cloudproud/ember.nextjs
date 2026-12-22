@@ -14,7 +14,7 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context, flushLate: () => keepAlive(queue) })
-  observeHttp(queue, context)
+  observeHttp(queue, context, options.http ?? process.env.EMBER_HTTP_EVENTS === '1')
   const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
   if (!load) return
   observeActions(load)

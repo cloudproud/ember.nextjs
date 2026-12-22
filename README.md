@@ -26,7 +26,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
-4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. Missing or invalid configuration leaves the service running without an active sensor.
+4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and opt-in HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. Missing or invalid configuration leaves the service running without an active sensor.
 
 **Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
 
@@ -38,7 +38,29 @@ If you already exported `register` and `onRequestError`, keep those exports. Set
 
 Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Work that starts within five seconds after the response, such as `after()`, still belongs to its request. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
 
-Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces.
+Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces. Response sizes are sent only with the opt-in HTTP events below.
+
+### HTTP events (opt-in)
+
+Off by default. Set `EMBER_HTTP_EVENTS=1` or pass `http: true` to `register` (the option wins) to send one HTTP event per answered request beside its span, so Ember can also learn response sizes, statuses and unmatched requests. An event adds exactly this:
+
+- a generated event ID, the start time, and the trace and span ID of the request's span;
+- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its operation is `GET /{unmatched}`, never the path;
+- the response status and the number of body bytes the service sent, after its own compression.
+
+An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. Requests Next.js accepted before `register()` ran have none either.
+
+### Background jobs
+
+Work outside a request has no trace until you name it. Wrap a queue consumer, scheduled task or command:
+
+```js
+import { traceJob } from '@cloudproud/ember-nextjs/action'
+
+await traceJob('orders:close', () => closeOrders())
+```
+
+Its database, HTTP and `traceClient` calls attach to the job as they do to a request, and an exception marks it failed and is rethrown. Within an active request or job it becomes a step of that one. The name is readable in Ember: use a **static** label of 1 to 128 letters, digits or `_./{}:*$[]-`, never an ID or argument. With any other name the work runs untraced. Queue libraries are not instrumented automatically.
 
 ### Server Actions
 
@@ -73,7 +95,7 @@ import { traceClient } from '@cloudproud/ember-nextjs/action'
 const order = await traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))
 ```
 
-The SDK enqueues locally (4 MiB or 8192 spans, including the batch in flight). The worker uses OTLP protobuf only as the local input format for the shared WASM core. It registers with `/v1/instances` and posts only signed, sealed batches to `/v1/capture`. No raw fallback on enrollment or sealing failure. Retries reuse sealed bytes and the idempotency key. When the runtime exposes a request `waitUntil` hook, Ember requests up to four seconds to flush after the response. Queue saturation, short-lived functions and shutdown can lose spans. Nothing is spooled to disk.
+The SDK enqueues locally (4 MiB or 8192 spans and events, including the batch in flight). The worker uses OTLP protobuf only as the local input format for the shared WASM core. It registers with `/v1/instances` and posts only signed, sealed batches to `/v1/capture`. No raw fallback on enrollment or sealing failure. Retries reuse sealed bytes and the idempotency key. When the runtime exposes a request `waitUntil` hook, Ember requests up to four seconds to flush after the response. Queue saturation, short-lived functions and shutdown can lose spans. Nothing is spooled to disk.
 
 ## Development
 

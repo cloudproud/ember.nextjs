@@ -1,6 +1,6 @@
 import { active, sensor, Span } from './span.js'
 
-async function runSpan<T>(span: Span, run: () => Promise<T>): Promise<T> {
+async function runSpan<T>(span: Span, run: () => T | Promise<T>, action = false): Promise<T> {
   const { queue, context } = sensor()!
   let failed = false
   try {
@@ -8,7 +8,7 @@ async function runSpan<T>(span: Span, run: () => Promise<T>): Promise<T> {
   } catch (error) {
     // Redirects and notFound also throw in Server Actions. Only Next knows
     // which throws are failures; report those through onRequestError instead.
-    failed = span.kind !== 1
+    failed = !action
     throw error
   } finally {
     span.finish(queue, failed)
@@ -24,7 +24,7 @@ export async function traceAction<T>(name: string, run: () => Promise<T>): Promi
     parent.name = `action:${name}`
     return run()
   }
-  return runSpan(new Span(`action:${name}`, 1, parent), run)
+  return runSpan(new Span(`action:${name}`, 1, parent), run, true)
 }
 
 type Client = { db: string; operation: string } | { rpc: string } | { queue: string }
@@ -46,5 +46,18 @@ export async function traceClient<T>(client: Client, run: () => Promise<T>): Pro
     if (!selector.test(client.rpc)) return run()
     span.text('rpc.system.name', client.rpc)
   }
+  return runSpan(span, run)
+}
+
+/**
+ * Trace a background job, such as a consumed message or a scheduled task. `name` must be
+ * static, never an ID or argument. Inside an active request or job it is a step of that one.
+ */
+export async function traceJob<T>(name: string, run: () => T | Promise<T>): Promise<T> {
+  if (!sensor() || typeof name !== 'string' || !/^[A-Za-z0-9_./{}:*$[\]-]{1,128}$/.test(name)) return run()
+  const parent = active()
+  // Work that merely follows a finished request is a job of its own.
+  const span = parent && !parent.endTimeUnixNano ? new Span(`job:${name}`, 1, parent) : new Span('job', 5)
+  span.text('ember.job', name)
   return runSpan(span, run)
 }
