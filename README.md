@@ -7,7 +7,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 1. Install in your private service repository with an account that can read this repository:
 
    ```sh
-   npm install github:cloudproud/ember.nextjs#v0.5.0
+   npm install github:cloudproud/ember.nextjs#v0.6.0
    ```
 
    Git installs run `prepare` to bundle the SDK. No Rust toolchain is required. If the Vercel builder cannot access the private repository, run `npm ci && npm pack` in this SDK checkout and install the tarball from a `vendor/` folder committed to your **private** service repository.
@@ -64,7 +64,7 @@ Its database, HTTP and `traceClient` calls attach to the job as they do to a req
 
 ### Server Actions
 
-No action wrappers are required. Ember times actual App Router action executions, including form and JavaScript submissions, and parents their database and outbound HTTP calls beneath them. A POST or `Next-Action` header alone never counts as execution. The label comes from a confirmed server manifest entry when available. It is generic when a lookup is ambiguous or unavailable, including plain form submissions on Next.js 15 with a frozen manifest. Labels are hashed; generated identities can change across builds. Action tracking depends on Next.js internal async stores and may be unavailable on other versions. Calls to ordinary functions outside the action dispatcher are not Server Actions.
+No action wrappers are required. Ember times actual App Router action executions, including form and JavaScript submissions, and parents their database and outbound HTTP calls beneath them. A POST or `Next-Action` header alone never counts as execution. The label comes from a confirmed server manifest entry when available. It is generic when a lookup is ambiguous or unavailable, including plain form submissions on Next.js 15 with a frozen manifest. Labels are readable in Ember, with parts that look like identifiers replaced; generated identities can change across builds. Action tracking depends on Next.js internal async stores and may be unavailable on other versions. Calls to ordinary functions outside the action dispatcher are not Server Actions.
 
 Use `traceAction` only to supply a stable, **static** label or when automatic instrumentation isn't available. It labels the active action without creating a duplicate.
 

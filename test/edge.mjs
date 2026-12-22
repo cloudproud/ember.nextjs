@@ -78,7 +78,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
     signed(req, body, instance.id, instance.key)
     assert.equal(req.headers['content-encoding'], 'gzip')
     const raw = gunzipSync(body)
-    assert.ok(!raw.includes('private-value') && !raw.includes('action:save') && !raw.includes(hash))
+    assert.ok(!raw.includes('private-value') && !raw.includes(hash))
     const batch = schema.lookupType('Batch').decode(raw)
     assert.equal(batch.node.toString('hex'), node.replaceAll('-', ''))
     assert.equal(batch.sealId.length, 16)
