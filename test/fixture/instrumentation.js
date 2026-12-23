@@ -1,1 +1,1 @@
-export { register, onRequestError } from '@cloudproud/ember-nextjs'
+export { register, onRequestError } from '@cloudproud/ember.nextjs'

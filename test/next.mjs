@@ -33,7 +33,7 @@ function databases(t) {
 }
 
 test('packed Next.js: automatic form and fetch actions, databases and HTTP calls', { timeout: 120000 }, async t => {
-  const target = resolve(cwd, 'node_modules/@cloudproud/ember-nextjs')
+  const target = resolve(cwd, 'node_modules/@cloudproud/ember.nextjs')
   mkdirSync(target, { recursive: true })
   const archive = execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], { encoding: 'utf8' }).trim()
   t.after(() => rmSync(archive, { force: true }))

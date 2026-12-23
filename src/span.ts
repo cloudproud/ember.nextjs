@@ -4,7 +4,7 @@ import type { Queue } from './processor.js'
 
 // Next may bundle instrumentation and Server Actions separately. Share context,
 // not request objects, across those module copies.
-const installed = Symbol.for('@cloudproud/ember-nextjs.sensor')
+const installed = Symbol.for('@cloudproud/ember.nextjs.sensor')
 interface Sensor {
   queue: Queue
   context: AsyncLocalStorage<Span>

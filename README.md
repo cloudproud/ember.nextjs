@@ -7,7 +7,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 1. Install in your service with its own package manager, such as npm, pnpm, yarn or bun:
 
    ```sh
-   npm install @cloudproud/ember-nextjs
+   npm install @cloudproud/ember.nextjs
    ```
 
    The package is prebuilt: installing needs no Git, SSH key or build script, in Docker images neither.
@@ -15,20 +15,24 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 2. Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives). No `next.config` change is needed. When upgrading from 0.2, remove `@cloudproud/ember-nextjs` from `serverExternalPackages`.
 
    ```ts
-   export { register, onRequestError } from '@cloudproud/ember-nextjs'
+   export { register, onRequestError } from '@cloudproud/ember.nextjs'
    ```
 
 3. Set **server-only** environment variables before starting Next.js, or in your Vercel project settings and redeploy:
 
    - `EMBER_KEY`: the service's complete `emberkey1_…` connection key. Store it as a secret. The key supplies the platform URL and enrollment credential, not the service name. Use an enrollment-key credential on Vercel.
    - `EMBER_SERVICE_NAME`: the Ember service node, e.g. `shop`. Can be omitted when `VERCEL_PROJECT_NAME` already matches the enrolled node.
-   - `EMBER_API_URL` (optional): an absolute `https` URL of the Ember edge API, e.g. `https://edge.lab.ember.cloudproud.io`. Replaces the key's platform URL; the credential stays in the key. Empty uses the key's URL. To set it in code, export `export function register() { emberRegister({ apiUrl: 'https://…' }) }` with `import { register as emberRegister } from '@cloudproud/ember-nextjs'`; the `apiUrl` option beats the variable. An invalid URL leaves the sensor inactive.
+   - `EMBER_API_URL` (optional): an absolute `https` URL of the Ember edge API, e.g. `https://edge.lab.ember.cloudproud.io`. Replaces the key's platform URL; the credential stays in the key. Empty uses the key's URL. To set it in code, export `export function register() { emberRegister({ apiUrl: 'https://…' }) }` with `import { register as emberRegister } from '@cloudproud/ember.nextjs'`; the `apiUrl` option beats the variable. An invalid URL leaves the sensor inactive.
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
 4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and opt-in HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. The log has `[Ember] Connected as "shop".` once the platform accepted the instance. Missing or invalid configuration logs another `[Ember]` line and leaves the service running without an active sensor.
 
 **Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
+
+## Upgrading from 0.6.0
+
+Up to 0.6.0 this package was `@cloudproud/ember-nextjs`, installed from GitHub. Uninstall it, install `@cloudproud/ember.nextjs` and change the name in your imports.
 
 ## Upgrading from 0.3
 
@@ -55,7 +59,7 @@ An event never holds a URL, path or query value, header, cookie, request or resp
 Work outside a request, including what `instrumentation.ts` starts, has no trace until you name it. Wrap a queue consumer, scheduled task or command:
 
 ```js
-import { traceJob } from '@cloudproud/ember-nextjs/action'
+import { traceJob } from '@cloudproud/ember.nextjs/action'
 
 await traceJob('orders:close', () => closeOrders())
 ```
@@ -69,7 +73,7 @@ No action wrappers are required. Ember times actual App Router action executions
 Use `traceAction` only to supply a stable, **static** label or when automatic instrumentation isn't available. It labels the active action without creating a duplicate.
 
 ```ts
-import { traceAction } from '@cloudproud/ember-nextjs/action'
+import { traceAction } from '@cloudproud/ember.nextjs/action'
 
 export async function saveOrder(form: FormData) {
   'use server'
@@ -90,7 +94,7 @@ Database spans include system, recognized operation, timing, outcome and availab
 For unsupported clients, RPC or queue publishes (`{ queue: 'kafka' }`), `traceClient` accepts static selectors. A manual database span suppresses nested automatic database spans:
 
 ```ts
-import { traceClient } from '@cloudproud/ember-nextjs/action'
+import { traceClient } from '@cloudproud/ember.nextjs/action'
 
 const order = await traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))
 ```

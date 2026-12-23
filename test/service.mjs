@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createServer, get } from 'node:http'
 import { parentPort, workerData } from 'node:worker_threads'
-import { getStats, onRequestError, register } from '@cloudproud/ember-nextjs'
-import { traceAction } from '@cloudproud/ember-nextjs/action'
+import { getStats, onRequestError, register } from '@cloudproud/ember.nextjs'
+import { traceAction } from '@cloudproud/ember.nextjs/action'
 
 process.env.EMBER_KEY = workerData.key
 delete process.env.EMBER_SERVICE_NAME
