@@ -4,13 +4,13 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
 ## Connect
 
-1. Install in your private service repository with an account that can read this repository:
+1. Install in your service. You need Git, but no GitHub account:
 
    ```sh
    npm install github:cloudproud/ember.nextjs#v0.6.0
    ```
 
-   Git installs run `prepare` to bundle the SDK. No Rust toolchain is required. If the Vercel builder cannot access the private repository, run `npm ci && npm pack` in this SDK checkout and install the tarball from a `vendor/` folder committed to your **private** service repository.
+   Git installs run `prepare` to bundle the SDK. No Rust toolchain is required.
 
 2. Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives). No `next.config` change is needed. When upgrading from 0.2, remove `@cloudproud/ember-nextjs` from `serverExternalPackages`.
 
