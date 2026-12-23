@@ -4,13 +4,13 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
 ## Connect
 
-1. Install in your service. You need Git, but no GitHub account:
+1. Install in your service with its own package manager, such as npm, pnpm, yarn or bun:
 
    ```sh
-   npm install github:cloudproud/ember.nextjs#v0.6.0
+   npm install @cloudproud/ember-nextjs
    ```
 
-   Git installs run `prepare` to bundle the SDK. No Rust toolchain is required.
+   The package is prebuilt: installing needs no Git, SSH key or build script, in Docker images neither.
 
 2. Add `instrumentation.ts` at the project root (or in `src/` if that's where `app/` lives). No `next.config` change is needed. When upgrading from 0.2, remove `@cloudproud/ember-nextjs` from `serverExternalPackages`.
 
@@ -26,7 +26,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
-4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and opt-in HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. Missing or invalid configuration leaves the service running without an active sensor.
+4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and opt-in HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. The log has `[Ember] Connected as "shop".` once the platform accepted the instance. Missing or invalid configuration logs another `[Ember]` line and leaves the service running without an active sensor.
 
 **Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
 
@@ -52,7 +52,7 @@ An event never holds a URL, path or query value, header, cookie, request or resp
 
 ### Background jobs
 
-Work outside a request has no trace until you name it. Wrap a queue consumer, scheduled task or command:
+Work outside a request, including what `instrumentation.ts` starts, has no trace until you name it. Wrap a queue consumer, scheduled task or command:
 
 ```js
 import { traceJob } from '@cloudproud/ember-nextjs/action'
@@ -103,4 +103,4 @@ Run `npm ci && make lint test` with Node.js 22.3+, tar and Docker Compose. The p
 
 The checked-in WASM producer, SQL parser and protobuf descriptors come from the [Ember runtime](https://github.com/cloudproud/ember.runtime/releases) pinned by `runtime.version` and `runtime.sha256`. To update them, run `make runtime-update VERSION=vX.Y.Z` with Cosign installed, then `make core`, and commit the pins and inputs together. `make check-runtime` fails when they differ. Set `RUNTIME_SOURCE` to the absolute path of a local release directory to use its files instead of downloading them.
 
-Pushing a `vX.Y.Z` tag that matches `package.json` creates the GitHub release once the tests pass, with the npm tarball and `SHA256SUMS`.
+Pushing a `vX.Y.Z` tag that matches `package.json` publishes to npm once the tests pass, then creates the GitHub release with the same tarball and `SHA256SUMS`. npm trusts the `release.yml` workflow of this repository, so there is no token to store.

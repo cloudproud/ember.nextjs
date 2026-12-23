@@ -1,11 +1,11 @@
 {
   "name": "@cloudproud/ember-nextjs",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Server-side Ember instrumentation for Next.js on Vercel and self-hosted Node.js",
   "license": "UNLICENSED",
   "repository": "github:cloudproud/ember.nextjs",
   "publishConfig": {
-    "access": "restricted"
+    "access": "public"
   },
   "type": "module",
   "engines": {

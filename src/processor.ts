@@ -14,7 +14,11 @@ export interface Options {
 export function openQueue(options: Options = {}) {
   if (process.env.NEXT_RUNTIME === 'edge') return
   const key = process.env.EMBER_KEY?.trim()
-  if (!key) return
+  if (!key) {
+    // Static generation loads instrumentation too, usually without the key.
+    if (process.env.NEXT_PHASE !== 'phase-production-build') console.warn('[Ember] EMBER_KEY is not set; tracing disabled.')
+    return
+  }
   const apiUrl = (options.apiUrl ?? process.env.EMBER_API_URL)?.trim() || undefined
   const service = process.env.EMBER_SERVICE_NAME ?? process.env.VERCEL_PROJECT_NAME
   if (!service || !/^[A-Za-z0-9._-]{1,64}$/.test(service)) {
@@ -34,7 +38,7 @@ export function openQueue(options: Options = {}) {
       eval: true, execArgv: [], env: {}, name: 'ember',
       workerData: { connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1', apiUrl },
     })
-    return new Queue(worker)
+    return new Queue(worker, service)
   } catch {
     console.warn('[Ember] Cannot start the sensor worker; tracing disabled.')
   } finally {
@@ -55,8 +59,13 @@ export class Queue {
   private flushTarget = 0
   private readonly waiters = new Set<() => void>()
 
-  constructor(private readonly worker: Worker) {
-    worker.on('message', (accepted: number) => {
+  constructor(private readonly worker: Worker, service: string) {
+    worker.on('message', (accepted: number | 'registered') => {
+      if (accepted === 'registered') {
+        // On stderr, because a command's stdout may be its output.
+        console.warn(`[Ember] Connected as "${service}".`)
+        return
+      }
       this.accepted += accepted
       this.dropped += this.inFlight - accepted
       this.completed += this.inFlight
