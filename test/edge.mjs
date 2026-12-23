@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from 'node:crypto'
+import { createDecipheriv, createHash, createPublicKey, generateKeyPairSync, hkdfSync, privateDecrypt, randomBytes, randomUUID, verify } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { crc32, gunzipSync } from 'node:zlib'
@@ -13,18 +13,32 @@ const schema = protobuf.parse(`syntax = "proto3";
   }
   message Registered { string id = 1; string node = 2; bytes hash = 3; string pem = 4; uint32 version = 5; }
   message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated SealedEvent events = 11; repeated Item spans = 12; }
-  message SealedEvent { Observation observation = 2; bytes sealed = 4; }
+  message SealedEvent { uint32 ordinal = 1; Observation observation = 2; bytes sealed = 4; }
   message Observation { string source = 5; string operation = 6; bool unmatched = 7; string traceId = 8; string spanId = 9; string outcome = 15; Scope local = 17; }
   message Scope { repeated Field fields = 1; }
   message Field { string key = 1; string raw = 5; }
-  message Item { Span span = 2; bytes sealed = 5; }
+  message Item { uint32 ordinal = 1; Span span = 2; bytes sealed = 5; }
   message Span {
     bytes traceId = 3; bytes spanId = 4; bytes parentSpanId = 5; uint32 flags = 6; int32 kind = 7;
     int32 status = 10; string nameHash = 12; repeated Attribute attributes = 15;
   }
   message Attribute { string key = 1; string value = 2; string hash = 3; }
 `).root
-const pem = generateKeyPairSync('rsa', { modulusLength: 3072 }).publicKey.export({ type: 'spki', format: 'pem' })
+const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 })
+const pem = publicKey.export({ type: 'spki', format: 'pem' })
+
+// Open synthetic evidence with the test receiver's own key. Inspecting only
+// redacted attributes would miss credentials accidentally sealed by the SDK.
+function evidence(batch, dataKey, item) {
+  const ordinal = Buffer.alloc(4)
+  ordinal.writeUInt32BE(item.ordinal)
+  const info = Buffer.concat([Buffer.from('ember/v1/seal/item'), ordinal])
+  const key = hkdfSync('sha256', dataKey, Buffer.alloc(0), info, 32)
+  const cipher = createDecipheriv('aes-256-gcm', key, Buffer.alloc(12))
+  cipher.setAAD(Buffer.concat([batch.node, batch.sealId, ordinal]))
+  cipher.setAuthTag(item.sealed.subarray(-16))
+  return Buffer.concat([cipher.update(item.sealed.subarray(0, -16)), cipher.final()])
+}
 
 function signed(req, body, id, key) {
   const h = req.headers
@@ -57,6 +71,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const attempts = []
   const spans = []
   const events = []
+  const opened = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -89,14 +104,20 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
     if (attempts.length === 1 && (firstStatus || refuseFirst)) {
       return res.writeHead(firstStatus ?? 401, { location: '/refused' }).end()
     }
-    for (const { span, sealed } of batch.spans) {
-      assert.ok(sealed.length > 16)
-      spans.push(span)
+    const dataKey = privateDecrypt({ key: privateKey, oaepHash: 'sha256' }, batch.wrapped)
+    for (const item of batch.spans) {
+      const rawSpan = evidence(batch, dataKey, item)
+      assert.ok(rawSpan.includes(item.span.spanId))
+      assert.ok(rawSpan.includes('@cloudproud/ember.nextjs'))
+      assert.ok(!rawSpan.includes('private-value'))
+      spans.push(item.span)
+      opened.push(rawSpan.toString())
     }
-    for (const { observation, sealed } of batch.events) {
-      assert.ok(sealed.length > 16)
-      events.push(observation)
+    for (const item of batch.events) {
+      assert.ok(!evidence(batch, dataKey, item).includes('private-value'))
+      events.push(item.observation)
     }
+    dataKey.fill(0)
     res.writeHead(204).end()
     onBatch?.(spans)
   })
@@ -110,5 +131,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, opened, registrations, attempts }
 }

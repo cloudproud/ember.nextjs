@@ -9,6 +9,10 @@ export interface Options {
   apiUrl?: string
   /** Also send each request's route, response status and size as an HTTP event. Defaults to `EMBER_HTTP_EVENTS=1`. */
   http?: boolean
+  /** Rules for values to remove before anything is hashed or sealed, such as `span.db.namespace`. Defaults to `EMBER_REDACT`. */
+  redact?: string | string[]
+  /** Secret HMAC key of 32-1024 bytes that replaces user ids and client addresses. Defaults to `EMBER_IDENTITY_KEY` or the file `EMBER_IDENTITY_KEY_FILE`. */
+  identityKey?: string
 }
 
 export function openQueue(options: Options = {}) {
@@ -36,7 +40,14 @@ export function openQueue(options: Options = {}) {
     // Only the bundled program is evaluated. Never interpolate credentials or request data.
     const worker = new Worker(source, {
       eval: true, execArgv: [], env: {}, name: 'ember',
-      workerData: { connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1', apiUrl },
+      workerData: {
+        connection: Uint8Array.from(connection), service, allowHttp: process.env.EMBER_ALLOW_INSECURE_HTTP === '1', apiUrl,
+        redaction: {
+          rules: [options.redact ?? process.env.EMBER_REDACT ?? ''].flat().join(),
+          key: String(options.identityKey ?? process.env.EMBER_IDENTITY_KEY ?? ''),
+          keyFile: options.identityKey == null ? process.env.EMBER_IDENTITY_KEY_FILE?.trim() : undefined,
+        },
+      },
     })
     return new Queue(worker, service)
   } catch {
@@ -60,10 +71,15 @@ export class Queue {
   private readonly waiters = new Set<() => void>()
 
   constructor(private readonly worker: Worker, service: string) {
-    worker.on('message', (accepted: number | 'registered') => {
+    worker.on('message', (accepted: number | 'registered' | { refused: string }) => {
       if (accepted === 'registered') {
         // On stderr, because a command's stdout may be its output.
         console.warn(`[Ember] Connected as "${service}".`)
+        return
+      }
+      if (typeof accepted === 'object') {
+        // The worker exits on its own; the queue then drops what it holds.
+        console.warn(`[Ember] Cannot apply ${accepted.refused}; tracing disabled.`)
         return
       }
       this.accepted += accepted
