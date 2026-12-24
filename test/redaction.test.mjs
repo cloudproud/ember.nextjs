@@ -26,7 +26,7 @@ function span(attributes) {
 }
 
 function event(...parts) {
-  return { id: '1', ts: Date.now(), source: 'http', operation: 'POST /orders', parts }
+  return { id: '1', ts: Date.now(), source: 'http', operation: [{ key: 'method', value: 'POST' }, { key: 'route', value: '/orders' }], parts }
 }
 const pairs = (name, values) => ({ name, encoding: 1, pairs: Object.entries(values).map(([key, value]) => ({ key, value })) })
 const body = value => ({ name: 'body', encoding: 2, data: Buffer.from(JSON.stringify(value)).toString('base64') })
@@ -107,6 +107,6 @@ test('credentials in requests, calls, SQL and errors never reach the export; the
     assert.doesNotMatch(opened + stderr, /synthetic-secret/)
     for (const kept of ['/reset/[token]', 'POST', 'db.internal', 'orders', '127.0.0.1', 'ALTER']) assert.ok(opened.includes(kept), kept)
     assert.equal(opened.split('ALTER USER shop PASSWORD ?').length - 1, templates)
-    assert.ok(platform.events.some(e => e.operation === 'POST /reset/[token]'))
+    assert.ok(platform.events.some(e => e.operation[0].value === 'POST' && e.operation[1].value === '/reset/[token]'))
   }
 })

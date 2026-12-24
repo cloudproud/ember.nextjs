@@ -14,7 +14,8 @@ const schema = protobuf.parse(`syntax = "proto3";
   message Registered { string id = 1; string node = 2; bytes hash = 3; string pem = 4; uint32 version = 5; }
   message Batch { bytes node = 3; bytes sealId = 8; uint32 version = 9; bytes wrapped = 10; repeated SealedEvent events = 11; repeated Item spans = 12; }
   message SealedEvent { uint32 ordinal = 1; Observation observation = 2; bytes sealed = 4; }
-  message Observation { string source = 5; string operation = 6; bool unmatched = 7; string traceId = 8; string spanId = 9; string outcome = 15; Scope local = 17; }
+  message KeyValue { string key = 1; string value = 2; }
+  message Observation { uint32 schema = 1; string source = 5; repeated KeyValue operation = 20; bool unmatched = 7; string traceId = 8; string spanId = 9; string outcome = 15; Scope local = 17; }
   message Scope { repeated Field fields = 1; }
   message Field { string key = 1; string raw = 5; }
   message Item { uint32 ordinal = 1; Span span = 2; bytes sealed = 5; }
@@ -118,6 +119,9 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
       const rawEvent = evidence(batch, dataKey, item)
       assert.ok(!rawEvent.includes('private-value'))
       openedEvents.push(rawEvent.toString())
+      const { operation } = item.observation
+      assert.equal(item.observation.schema, 2)
+      item.observation.operation = operation.map(({ key, value }) => ({ key, value }))
       events.push(item.observation)
     }
     dataKey.fill(0)
