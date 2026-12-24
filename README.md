@@ -69,9 +69,13 @@ An option beats its environment variables. To set one in code, call `emberRegist
 EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 ```
 
-- A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins.
+- A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins. In a map or array, a rule can name the field: `span.app.config.value`, `span.app.items[].value`.
+- Rules for other parts, such as `query.q`, `header.referer` or `body.credential.value`, are valid too, so all your services can share one `EMBER_REDACT`. They change nothing here, because this SDK never sends those parts.
 - The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
-- Attributes whose names mark them as secret, such as `app.password`, are redacted without any rule. Keep one with `!span.app.password`.
+- Values under these names are redacted without any rule: names containing `pass`, `pwd`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `authorization`, `cookie`, `session`, `credential`, `signature`, `jwt`, `csrf`, `xsrf`, `cvv`, `x-auth` or `x_auth`, private, access, signing and encryption keys, and the words `otp`, `totp`, `cvc` and `sig`. Keep one with `!` and its name, such as `!span.app.session.kind`. Any other name, including a generic `value`, needs a rule of its own.
+- Secrets inside a value go too: the password in a URL, `token=…` in a query or connection string, and secret fields of JSON in a string. A secret in free text without its name before it needs a rule for the attribute holding it.
+- SQL templates hold no quoted literals, numbers or comments, so the password in `ALTER USER shop PASSWORD '…'` is never sent. Unquoted words stay unless they are set under a secret name: `abc` stays in `SET app.color = abc`, not in `SET app.token = abc`. Quote such values or bind them as parameters, or remove all templates with `span.db.query.template`.
+- Routes, job names and labels are never redacted, so keep secrets out of them. A route is sent as its template: `/reset/[token]`, not the token.
 - The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. The SDK records none of these attributes itself today, so the key changes nothing it sends yet. Ember never receives the key, and a new key makes every identity new.
 - With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
 

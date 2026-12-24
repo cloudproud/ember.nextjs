@@ -72,6 +72,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const spans = []
   const events = []
   const opened = []
+  const openedEvents = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -114,7 +115,9 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
       opened.push(rawSpan.toString())
     }
     for (const item of batch.events) {
-      assert.ok(!evidence(batch, dataKey, item).includes('private-value'))
+      const rawEvent = evidence(batch, dataKey, item)
+      assert.ok(!rawEvent.includes('private-value'))
+      openedEvents.push(rawEvent.toString())
       events.push(item.observation)
     }
     dataKey.fill(0)
@@ -131,5 +134,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, opened, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, opened, openedEvents, registrations, attempts }
 }
