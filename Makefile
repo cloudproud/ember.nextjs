@@ -2,7 +2,7 @@
 RUNTIME_ASSETS := edge_core.wasm ember_sql.wasm ember-proto.tar.gz
 include runtime.mk
 
-.PHONY: build package core check-runtime lint test test-install
+.PHONY: build package core check-runtime lint test test-next test-install
 
 build:
 	npm run build
@@ -26,6 +26,11 @@ lint:
 
 test:
 	npm test
+	npm run test:next
+
+# The production fixture on another supported Next.js, such as NEXT=15. Leaves it in node_modules until the next npm ci.
+test-next:
+	npm install --no-save --ignore-scripts next@$(NEXT)
 	npm run test:next
 
 # The tarball installs and loads with every package manager on an image without Git, without running build scripts.

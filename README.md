@@ -26,9 +26,13 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
    Never put the key in `next.config`, a `NEXT_PUBLIC_` variable, source control, or a CLI argument. Use HTTPS for the platform. Restart after key rotation. When upgrading from 0.1, remove both `EMBER_COLLECTOR_*` settings; the old collector bearer is **not** an Ember connection key.
 
-4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and opt-in HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. The log has `[Ember] Connected as "shop".` once the platform accepted the instance. Missing or invalid configuration logs another `[Ember]` line and leaves the service running without an active sensor.
+4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. The log has `[Ember] Connected as "shop".` once the platform accepted the instance. Missing or invalid configuration logs another `[Ember]` line and leaves the service running without an active sensor.
 
-**Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
+**Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Tested with Next.js 15 and 16. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
+
+## Upgrading from 0.9
+
+HTTP events are now on by default, so each answered request sends one event beside its span. They hold more than the opt-in events of 0.9 did: the names and types of route parameters and query fields, and the declared format and size of the request body. See [HTTP events](#http-events). To keep sending spans only, set `EMBER_HTTP_EVENTS=0` or pass `http: false`. A service that already turned events off stays off. `EMBER_HTTP_EVENTS=1` and `http: true` still work but are no longer needed.
 
 ## Upgrading from 0.6.0
 
@@ -42,17 +46,45 @@ If you already exported `register` and `onRequestError`, keep those exports. Set
 
 Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Work that starts within five seconds after the response, such as `after()`, still belongs to its request. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
 
-Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces. Response sizes are sent only with the opt-in HTTP events below.
+Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces. Query field names, types and sizes are sent only in the HTTP events below.
 
-### HTTP events (opt-in)
+### HTTP events
 
-Off by default. Set `EMBER_HTTP_EVENTS=1` or pass `http: true` to `register` (the option wins) to send one HTTP event per answered request beside its span, so Ember can also learn response sizes, statuses and unmatched requests. An event adds exactly this:
+On by default. Ember sends one HTTP event per answered request beside its span, so it can also learn the structure of requests, response sizes, statuses and unmatched requests. An event holds exactly this:
 
 - a generated event ID, the start time, and the trace and span ID of the request's span;
 - the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its route is sent as `/{unmatched}`, never the path;
-- the response status and the number of body bytes the service sent, after its own compression.
+- the response status and the number of body bytes the service sent, after its own compression;
+- unless the request was unmatched, its structure:
+  - the names of the route's parameters, each with its type;
+  - the names of the query fields in the order received, each with its type. At most 64 fields within the first 8 KiB;
+  - the body's format (JSON, form, multipart or other) and size as the request headers declare them. The body is never read, and a chunked body has neither.
 
-An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user. Requests aborted before a response, and requests without a known route that end in another status than 404 or 405, send no event. Requests Next.js accepted before `register()` ran have none either.
+A type is one of the words `empty`, `boolean`, `number`, `uuid`, `string` and, for a catch-all parameter, `list`. It replaces the value: `/orders/[id]` requested as `/orders/42?q=shoes&page=2` sends `id` as `number`, `q` as `string` and `page` as `number`.
+
+Query field names are readable in Ember, so never put personal data or secrets in them. Names that don't look like a field name are sent as `{other}`: those with other characters than letters, digits and `_ $ . : - [ ]`, longer than 64, with five digits in a row, or that look like a generated key. So is text without `=`, such as `?text`. Next.js's own query fields (`_rsc`, `nxtP…`, `nxtI…`) are left out.
+
+An event never holds a URL, path or query value, header, cookie, request or response body, request ID, client address or user.
+
+To send spans only, set `EMBER_HTTP_EVENTS=0` or pass `http: false`:
+
+```ts
+import { register as emberRegister } from '@cloudproud/ember.nextjs'
+
+export function register() {
+  emberRegister({ http: false })
+}
+```
+
+The `http` option wins over the variable. Unset, empty, `1` and `true` mean on; any other value means off.
+
+These requests send no event:
+
+- requests aborted before a response;
+- requests without a known route that end in another status than 404 or 405, such as those that middleware answers and static assets;
+- requests a CDN or the Edge Runtime answers.
+
+Route parameters come from the same internal match metadata as the route template and are left out when Next.js doesn't provide them. An event doesn't tell a React Server Components response from an HTML one; the span does.
 
 ### Redact values
 
@@ -70,7 +102,7 @@ EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 ```
 
 - A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins. In a map or array, a rule can name the field: `span.app.config.value`, `span.app.items[].value`.
-- Rules for other parts, such as `query.q`, `header.referer` or `body.credential.value`, are valid too, so all your services can share one `EMBER_REDACT`. They change nothing here, because this SDK never sends those parts.
+- Rules for other parts, such as `query.q`, `header.referer` or `body.credential.value`, are valid too, so all your services can share one `EMBER_REDACT`. `query.q` and `path.id` replace the type of that field with `[redacted]`; rules for headers and body fields change nothing here, because this SDK never sends those.
 - The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
 - Values under these names are redacted without any rule: names containing `pass`, `pwd`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `authorization`, `cookie`, `session`, `credential`, `signature`, `jwt`, `csrf`, `xsrf`, `cvv`, `x-auth` or `x_auth`, private, access, signing and encryption keys, and the words `otp`, `totp`, `cvc` and `sig`. Keep one with `!` and its name, such as `!span.app.session.kind`. Any other name, including a generic `value`, needs a rule of its own.
 - Secrets inside a value go too: the password in a URL, `token=…` in a query or connection string, and secret fields of JSON in a string. A secret in free text without its name before it needs a rule for the attribute holding it.

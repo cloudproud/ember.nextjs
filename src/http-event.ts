@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Span } from './span.js'
+import { bodyPart, pathPart, queryPart, type Part } from './structure.js'
 
-/** One request beside its span: no path, query, header, body, address or identity. */
+/** Without a setting events are on. Only `1` and `true` turned them on explicitly; any other value is an opt-out. */
+export function eventsEnabled(option?: boolean) {
+  return option ?? /^(?:1|true)?$/i.test(process.env.EMBER_HTTP_EVENTS?.trim() ?? '')
+}
+
+/** One request beside its span: names and types of what the client sent, but no value, header, address or identity. */
 export interface HttpEvent {
   id: string
   ts: number
@@ -13,7 +19,14 @@ export interface HttpEvent {
   /** `method` and `route`, which identify the operation together. */
   operation: { key: string; value: string }[]
   unmatched: boolean
-  parts: { name: 'response'; encoding: 1; origin: 1; pairs: { key: string; value: string }[] }[]
+  parts: Part[]
+}
+
+/** The matched route's own template and parameters, and the URL as the client sent it. */
+export interface Matched {
+  url: string
+  template?: string
+  params?: Record<string, unknown> | null
 }
 
 /** Count body bytes as they reach Node, after the service's own compression. Install before the service runs. */
@@ -32,7 +45,7 @@ export function countBody(response: ServerResponse) {
 }
 
 /** The event of a request that was answered, on a known route or as unmatched. */
-export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number): HttpEvent | undefined {
+export function httpEvent(root: Span, request: IncomingMessage, response: ServerResponse, written: number, matched: Matched): HttpEvent | undefined {
   if (!response.headersSent) return
   const status = response.statusCode
   const attribute = root.attributes.find(a => a.key === 'http.route')
@@ -41,6 +54,10 @@ export function httpEvent(root: Span, request: IncomingMessage, response: Server
   if (!route && !unmatched) return
   // Node never sends a body for these, whatever the service writes.
   const size = request.method === 'HEAD' || status === 204 || status === 304 ? 0 : written
+  // Nothing is learned from unmatched requests, and scanners choose what they hold.
+  const structure = unmatched ? [] : [
+    pathPart(matched.template ?? '', matched.params), queryPart(matched.url), bodyPart(request),
+  ].filter(part => part !== undefined)
   return {
     id: randomUUID(),
     ts: Number(BigInt(root.startTimeUnixNano) / 1_000_000n),
@@ -51,7 +68,7 @@ export function httpEvent(root: Span, request: IncomingMessage, response: Server
     // Not a wildcard such as /*, which can be a real route.
     operation: [{ key: 'method', value: request.method! }, { key: 'route', value: route || '/{unmatched}' }],
     unmatched,
-    parts: [{ name: 'response', encoding: 1, origin: 1, pairs: [
+    parts: [...structure, { name: 'response', encoding: 1, origin: 1, pairs: [
       { key: 'status', value: String(status) }, { key: 'size', value: String(size) },
     ] }],
   }
