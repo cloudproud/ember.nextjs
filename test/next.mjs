@@ -32,7 +32,7 @@ function databases(t) {
   }
 }
 
-test('packed Next.js: automatic form and fetch actions, databases and HTTP calls', { timeout: 120000 }, async t => {
+test('packed Next.js: automatic form and fetch actions, databases and HTTP calls', { timeout: 240000 }, async t => {
   const target = resolve(cwd, 'node_modules/@cloudproud/ember.nextjs')
   mkdirSync(target, { recursive: true })
   const archive = execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], { encoding: 'utf8' }).trim()
@@ -43,8 +43,9 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   let saved
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
-  const { key, spans, events, registrations } = await edge(t, { onBatch: batch => {
-    if (batch.filter(post).length === 4) received.resolve()
+  const { key, spans, events, openedEvents, registrations } = await edge(t, { onBatch: batch => {
+    // A span can leave one batch before its event.
+    if (batch.filter(post).length === 4 && batch.filter(s => s.kind === 2).length === events.length) received.resolve()
   } })
   const server = createServer(async (req, res) => {
     let body = ''
@@ -59,7 +60,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   const child = spawn(process.execPath, [next, 'start', '--hostname', '0.0.0.0', '--port', '0'], {
     cwd, stdio: ['ignore', 'pipe', 'inherit'], env: {
       ...env, ...databases(t), INVENTORY_URL: `${local}/inventory`, EMBER_SERVICE_NAME: 'shop',
-      EMBER_KEY: key, EMBER_HTTP_EVENTS: '1',
+      EMBER_KEY: key,
     },
   })
   t.after(() => { child.kill() })
@@ -71,7 +72,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
     if (line.includes('Ready in')) break
   }
   assert.ok(base, 'Next.js did not start')
-  const response = await fetch(`${base}/orders/private-value?secret=private-value`)
+  const response = await fetch(`${base}/orders/private-value?secret=private-value&page=2`)
   assert.deepEqual(await response.json(), { id: 'private-value', stock: 'available' })
   for (const [path, status] of [
     ['/legacy/private-value', 200], ['/legacy/gone', 404], ['/legacy/broken', 500], ['/private-value', 404], ['/receipts', 200],
@@ -104,7 +105,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   const failure = await invoke(fail)
   assert.equal(failure.status, 500)
   await failure.text()
-  const timer = setTimeout(() => received.reject(new Error(`Missing action; received ${spans.length} spans`)), 8000)
+  const timer = setTimeout(() => received.reject(new Error(`Missing action or event; received ${spans.length} spans and ${events.length} events`)), 8000)
   t.after(() => clearTimeout(timer))
   await received.promise
   assert.deepEqual(registrations, ['shop'])
@@ -123,7 +124,18 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   assert.deepEqual(events.filter(e => e.unmatched).map(e => [operation(e), e.outcome]).sort(), [['method=GET route=/{unmatched}', '404'], ['method=POST route=/orders/[id]', '405']])
   const sent = events.find(e => operation(e) === 'method=GET route=/receipts')
   assert.equal(sent.local.fields.find(f => f.key === 'response.size').raw, String('"sent"'.length))
-  for (const event of events) assert.ok(spans.some(s => s.kind === 2 && s.spanId.toString('hex') === event.spanId))
+  // One event per server span, in its trace.
+  assert.equal(new Set(events.map(e => e.spanId)).size, events.length)
+  assert.equal(events.length, spans.filter(s => s.kind === 2).length)
+  for (const event of events) assert.ok(spans.some(s => s.kind === 2 && s.spanId.toString('hex') === event.spanId && s.traceId.toString('hex') === event.traceId))
+  // The structure holds types where the client sent values; evidence() already refuses the values themselves.
+  const structure = event => event.local.fields.map(f => f.key).filter(key => /^(path|query)\./.test(key))
+  const orders = events.findIndex(e => operation(e) === 'method=GET route=/orders/[id]')
+  assert.deepEqual(structure(events[orders]), ['path.id', 'query.secret', 'query.page'])
+  assert.match(openedEvents[orders], /id\x12\x06string.*secret\x12.\[redacted\].*page\x12\x06number/s)
+  for (const event of legacy) assert.deepEqual(structure(event), ['path.id'])
+  const submitted = events.find(e => operation(e) === 'method=POST route=/')
+  assert.ok(Number(submitted.local.fields.find(f => f.key === 'body#size').raw) > 0)
   const receipt = spans.find(s => s.kind === 2 && s.attributes.some(a => a.value === '/receipts'))
   assert.ok(spans.some(s => s.kind === 3 && s.parentSpanId.equals(receipt.spanId)), 'missing work after the response')
   const [saveRoot, lookupRoot, plainRoot, failedRoot] = spans.filter(post)

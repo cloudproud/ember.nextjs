@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { eventsEnabled } from './http-event.js'
 import { keepAlive, observeHttp } from './http.js'
 import { observeDatabases } from './drivers.js'
 import { observeActions } from './server-actions.js'
@@ -14,7 +15,7 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context, flushLate: () => keepAlive(queue) })
-  observeHttp(queue, context, options.http ?? process.env.EMBER_HTTP_EVENTS === '1')
+  observeHttp(queue, context, eventsEnabled(options.http))
   const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
   if (!load) return
   observeActions(load)

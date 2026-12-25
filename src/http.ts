@@ -12,7 +12,7 @@ interface NextRequest extends IncomingMessage {
   [nextMeta]?: NextMeta
 }
 interface NextMeta {
-  match?: { definition?: { pathname?: string } }
+  match?: { definition?: { pathname?: string }; params?: Record<string, unknown> | null }
   isRSCRequest?: boolean
 }
 interface ServerEvent {
@@ -30,7 +30,9 @@ interface Invocation {
 interface Current {
   root: Span
   initial?: Invocation
-  route?: string
+  match?: NextMeta['match']
+  /** The URL before Next.js rewrites it. Set with `size` when events are on. */
+  url?: string
   size?: () => number
 }
 const vercel = Symbol.for('@vercel/request-context')
@@ -115,7 +117,7 @@ function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) =>
   } })
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events = false) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean) {
   const requests = new WeakMap<NextRequest, Current>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
@@ -130,36 +132,46 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
     requests.set(request, current)
     watchMatch(request, match => {
       const pathname = match?.definition?.pathname
-      if (pathname && !statusPage.test(pathname)) current.route = pathname
+      if (pathname && !statusPage.test(pathname)) current.match = match
     })
   }
   function complete({ request, response }: ServerEvent) {
     const current = requests.get(request)
     if (!current) return
     requests.delete(request)
-    const { root, initial, route, size } = current
+    const { root, initial, match, url, size } = current
+    const template = match?.definition?.pathname
     // Never substitute the actual URL, query, invokePath or request headers.
     // Interception markers such as (.) are outside the platform's route alphabet.
-    root.route(route?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
+    root.route(template?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
-    const event = size && httpEvent(root, request, response, size())
+    const event = size && httpEvent(root, request, response, size(), { url: url!, template, params: match?.params })
     if (event) queue.enqueue(event)
     keepAlive(queue, initial)
   }
-  onRouterReady(begin)
-  listen<ServerEvent>('http.server.request.start', event => {
+  function observe(event: ServerEvent) {
     begin(event.request)
     const current = requests.get(event.request)
     if (current) {
       keepContext(event.response, context, current.root)
-      if (events) current.size = countBody(event.response)
+      if (events) {
+        current.url = event.request.url
+        current.size = countBody(event.response)
+      }
     }
     event.response.once('close', () => {
       if (!event.response.writableFinished) {
         try { complete(event) } catch { /* disconnected request */ }
       }
     })
+  }
+  onRouterReady(request => {
+    // Node keeps the response being written on its socket. Without it, only the span is left.
+    const response = (request.socket as typeof request.socket & { _httpMessage?: ServerResponse })._httpMessage
+    if (response?.req === request && !response.headersSent) observe({ request, response })
+    else begin(request)
   })
+  listen('http.server.request.start', observe)
   listen('http.server.response.finish', complete)
 
   // A pooled socket's completion can run under a different request's context.

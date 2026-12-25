@@ -41,3 +41,6 @@ jobs:
           path: data/dist/*.tgz
           if-no-files-found: error
           compression-level: 0
+      # Last: it replaces the installed Next.js.
+      - if: matrix.node == 24
+        run: make test-next NEXT=15
