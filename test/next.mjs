@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { edge } from './edge.mjs'
+import { checkEvents } from './standard.mjs'
 import { mkdirSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -43,7 +44,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   let saved
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
-  const { key, spans, events, openedEvents, registrations } = await edge(t, { onBatch: batch => {
+  const { key, spans, events, openedEvents, sentEvents, registrations } = await edge(t, { onBatch: batch => {
     // A span can leave one batch before its event.
     if (batch.filter(post).length === 4 && batch.filter(s => s.kind === 2).length === events.length) received.resolve()
   } })
@@ -124,6 +125,8 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   assert.deepEqual(events.filter(e => e.unmatched).map(e => [operation(e), e.outcome]).sort(), [['method=GET route=/{unmatched}', '404'], ['method=POST route=/orders/[id]', '405']])
   const sent = events.find(e => operation(e) === 'method=GET route=/receipts')
   assert.equal(sent.local.fields.find(f => f.key === 'response.size').raw, String('"sent"'.length))
+  // What a real application sent, opened: every event follows the operation standard.
+  checkEvents(t, sentEvents)
   // One event per server span, in its trace.
   assert.equal(new Set(events.map(e => e.spanId)).size, events.length)
   assert.equal(events.length, spans.filter(s => s.kind === 2).length)

@@ -84,6 +84,8 @@ These requests send no event:
 - requests without a known route that end in another status than 404 or 405, such as those that middleware answers and static assets;
 - requests a CDN or the Edge Runtime answers.
 
+Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, and no value of the request is sent.
+
 Route parameters come from the same internal match metadata as the route template and are left out when Next.js doesn't provide them. An event doesn't tell a React Server Components response from an HTML one; the span does.
 
 ### Redact values
