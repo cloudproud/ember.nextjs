@@ -43,7 +43,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   let saved
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
-  const { key, spans, events, openedEvents, registrations } = await edge(t, { onBatch: batch => {
+  const { key, spans, events, callers, opened, openedEvents, registrations } = await edge(t, { onBatch: batch => {
     // A span can leave one batch before its event.
     if (batch.filter(post).length === 4 && batch.filter(s => s.kind === 2).length === events.length) received.resolve()
   } })
@@ -72,7 +72,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
     if (line.includes('Ready in')) break
   }
   assert.ok(base, 'Next.js did not start')
-  const response = await fetch(`${base}/orders/private-value?secret=private-value&page=2`)
+  const response = await fetch(`${base}/orders/private-value?secret=private-value&page=2`, { headers: { 'x-forwarded-for': '203.0.113.66' } })
   assert.deepEqual(await response.json(), { id: 'private-value', stock: 'available' })
   for (const [path, status] of [
     ['/legacy/private-value', 200], ['/legacy/gone', 404], ['/legacy/broken', 500], ['/private-value', 404], ['/receipts', 200],
@@ -128,6 +128,11 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
   assert.equal(new Set(events.map(e => e.spanId)).size, events.length)
   assert.equal(events.length, spans.filter(s => s.kind === 2).length)
   for (const event of events) assert.ok(spans.some(s => s.kind === 2 && s.spanId.toString('hex') === event.spanId && s.traceId.toString('hex') === event.traceId))
+  // Next.js exposes the socket: every request names its peer, whatever its headers claim.
+  assert.ok(callers.every(caller => caller && caller === callers[0]))
+  assert.ok(spans.filter(s => s.kind === 2).every(s => s.attributes.find(a => a.key === 'client.address')?.hash))
+  for (const evidence of openedEvents) assert.match(evidence, /127\.0\.0\.1/)
+  for (const evidence of [...opened, ...openedEvents]) assert.doesNotMatch(evidence, /203\.0\.113\.66/)
   // The structure holds types where the client sent values; evidence() already refuses the values themselves.
   const structure = event => event.local.fields.map(f => f.key).filter(key => /^(path|query)\./.test(key))
   const orders = events.findIndex(e => operation(e) === 'method=GET route=/orders/[id]')

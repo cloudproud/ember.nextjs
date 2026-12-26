@@ -39,6 +39,8 @@ test('concurrent requests keep separate actions, clients, errors and Vercel flus
   assert.equal(local.flags, 1)
   assert.equal(local.parentSpanId.length, 0)
   for (const root of roots) {
+    // Vercel's launcher connects from the function's own machine: no address rather than a wrong one.
+    assert.equal(root.attributes.some(a => a.key === 'client.address'), false)
     const children = platform.spans.filter(s => s.flags === 0x101 && s.traceId.equals(root.traceId) && s.parentSpanId.equals(root.spanId))
     assert.equal(children.length, 2)
     const action = children.find(s => s.status !== 2)
