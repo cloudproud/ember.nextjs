@@ -33,6 +33,7 @@ export function active() {
 interface Parent {
   traceId: string
   spanId: string
+  root?: Span
 }
 
 // Only the two IDs cross the trust boundary. A caller cannot turn off capture
@@ -53,8 +54,14 @@ function now() {
 
 type Attribute = { key: string; value: { stringValue: string } | { intValue: string } | { boolValue: boolean } }
 
+// Fingerprint pairs on a SERVER span. OpenTelemetry has a name of its own for the user agent.
+const userAgent = 'user_agent.original'
+const prefix = 'ember.fingerprint.'
+const maxPairs = 32
+const maxValue = 1024
+
 // The worker encodes this bounded record in the local protobuf format expected
-// by edge_core, which keeps the client's address as a keyed hash and seals the rest.
+// by edge_core, which keeps the client's address and fingerprint as keyed hashes and seals the rest.
 // Otherwise only structural labels belong here; never retain an HTTP object.
 export class Span {
   readonly traceId: string
@@ -66,13 +73,20 @@ export class Span {
   readonly startTimeUnixNano = now()
   endTimeUnixNano?: string
   status = { code: 0 }
+  readonly #root: Span
 
   constructor(public name: string, readonly kind: 1 | 2 | 3 | 4 | 5, parent?: Parent) {
     this.traceId = parent?.traceId ?? randomBytes(16).toString('base64')
     this.parentSpanId = parent?.spanId
+    this.#root = kind !== 2 && parent?.root || this
     this.#late = parent instanceof Span && !!parent.endTimeUnixNano
     // A SERVER span with a parent starts a new invocation across the network.
     this.flags = !parent ? 1 : kind === 2 ? 0x301 : 0x101
+  }
+
+  /** The request or job this span belongs to. */
+  get root() {
+    return this.#root
   }
 
   text(key: string, stringValue: string) {
@@ -88,6 +102,28 @@ export class Span {
   route(template?: string, rsc?: boolean) {
     if (template && /^\/[A-Za-z0-9_./{}:*$\[\]-]{0,127}$/.test(template)) this.text('http.route', template)
     if (typeof rsc === 'boolean') this.attributes.push({ key: 'next.rsc', value: { boolValue: rsc } })
+  }
+
+  /** What the client's software shows of itself. The last value of a key wins; a malformed pair is dropped. */
+  fingerprint(key: unknown, value: unknown) {
+    if (this.kind !== 2 || typeof key !== 'string' || typeof value !== 'string') return
+    if (!/^[a-z0-9._-]{1,64}$/.test(key) || key === 'caller' || !value || value.length > maxValue || Buffer.byteLength(value) > maxValue) return
+    const name = key === 'http.user_agent' ? userAgent : prefix + key
+    // Half a surrogate pair has no UTF-8 and would cost the whole batch.
+    const stringValue = value.toWellFormed()
+    const known = this.attributes.find(a => a.key === name)
+    if (known) known.value = { stringValue }
+    else if (this.pairs().length < maxPairs) this.text(name, stringValue)
+  }
+
+  pairs() {
+    const pairs = []
+    for (const { key, value } of this.attributes) {
+      if (!('stringValue' in value)) continue
+      if (key === userAgent) pairs.push({ key: 'http.user_agent', value: value.stringValue })
+      else if (key.startsWith(prefix)) pairs.push({ key: key.slice(prefix.length), value: value.stringValue })
+    }
+    return pairs
   }
 
   // An absolute path names a database's unix socket.

@@ -15,6 +15,14 @@ async function runSpan<T>(span: Span, run: () => T | Promise<T>, action = false)
   }
 }
 
+/**
+ * Name something the client's software shows of itself, such as the version of your app, so that Ember can follow a
+ * client that changes its address. The last value of a key wins, also over the SDK's own. Never pass who the user is.
+ */
+export function setFingerprint(key: string, value: string) {
+  active()?.root.fingerprint(key, value)
+}
+
 /** Name must be a static operation label, never a request value. */
 export async function traceAction<T>(name: string, run: () => Promise<T>): Promise<T> {
   const parent = active()
