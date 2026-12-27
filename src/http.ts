@@ -2,6 +2,7 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
+import type { ReadClient } from './client-address.js'
 import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, Span } from './span.js'
@@ -117,13 +118,15 @@ function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) =>
   } })
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean, client?: ReadClient) {
   const requests = new WeakMap<NextRequest, Current>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
     const header = request.headers.traceparent
     const root = new Span('request', 2, typeof header === 'string' ? remoteParent(header) : undefined)
     root.method(request.method)
+    const address = client?.(request)
+    if (address) root.text('client.address', address)
     if (request.method === 'POST') rememberAction(root, request.headers['next-action'])
     // Each dispatch (including keep-alive) replaces the context for new work.
     context.enterWith(root)
