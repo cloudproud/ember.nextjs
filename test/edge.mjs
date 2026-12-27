@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { crc32, gunzipSync } from 'node:zlib'
 import protobuf from 'protobufjs'
+import wire from '../src/worker/schema.json' with { type: 'json' }
 
 // Verify signatures and decode the public wire fields independently of the SDK.
 const schema = protobuf.parse(`syntax = "proto3";
@@ -25,6 +26,7 @@ const schema = protobuf.parse(`syntax = "proto3";
   }
   message Attribute { string key = 1; string value = 2; string hash = 3; }
 `).root
+const Event = protobuf.Root.fromJSON(wire).lookupType('ember.v1.Event')
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 3072 })
 const pem = publicKey.export({ type: 'spki', format: 'pem' })
 
@@ -77,6 +79,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const callers = []
   const bodies = []
   const openedEvents = []
+  const sentEvents = []
   const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -124,6 +127,7 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
       assert.ok(!rawEvent.includes('private-value'))
       openedEvents.push(rawEvent.toString())
       callers.push(item.observation.clientAddressHash)
+      sentEvents.push(Event.toObject(Event.decode(rawEvent), { longs: Number }))
       const { operation } = item.observation
       assert.equal(item.observation.schema, 2)
       item.observation.operation = operation.map(({ key, value }) => ({ key, value }))
@@ -143,5 +147,5 @@ export async function edge(t, { refuseFirst = false, missingKeys = false, onBatc
   const checksum = Buffer.alloc(4)
   checksum.writeUInt32BE(crc32(bytes))
   const key = `emberkey1_${Buffer.concat([bytes, checksum]).toString('base64url')}`
-  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, callers, bodies, opened, openedEvents, registrations, attempts }
+  return { key, url: `http://127.0.0.1:${server.address().port}`, spans, events, callers, bodies, opened, openedEvents, sentEvents, registrations, attempts }
 }
