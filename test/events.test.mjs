@@ -16,7 +16,7 @@ const items = []
 const queue = { enqueue(item) { items.push(structuredClone(item)) }, async forceFlush() {} }
 const context = new AsyncLocalStorage()
 install({ queue, context })
-observeHttp(queue, context, true)
+observeHttp(queue, context, { events: true })
 const route = (req, pathname, params) => { req[Symbol.for('NextInternalRequestMeta')] = { match: { definition: { pathname }, params } } }
 
 // Follow the queued item: it is the producer's whole plaintext input.
@@ -52,12 +52,12 @@ test('an event holds the route, the span, the structure and the response, no val
     res.write('e9', 'hex')
     res.end(Buffer.from('private-value'))
   }, { method: 'POST' })
-  const { id, ts, ...rest } = event
+  const { id, ts, durationUs, ...rest } = event
   assert.match(id, /^[0-9a-f-]{36}$/)
   assert.ok(Math.abs(ts - Date.now()) < 5000)
   assert.deepEqual(rest, {
     traceId: Buffer.from(root.traceId, 'base64').toString('hex'), spanId: Buffer.from(root.spanId, 'base64').toString('hex'),
-    traceSampled: true, source: 'http', operation: operation('POST', '/orders/:id'), unmatched: false,
+    traceSampled: true, source: 'http', operation: operation('POST', '/orders/:id'), unmatched: false, fingerprint: [],
     parts: [
       { name: 'query', encoding: 1, pairs: [{ key: 'q', value: 'string' }] },
       { name: 'body', encoding: 0, size: 13 },
@@ -137,7 +137,7 @@ test('size is the body as sent: after compression, and none for HEAD', async t =
   assert.deepEqual(response(head.event), { status: '200', size: '0' })
 })
 
-test('unmatched requests share one operation; a matched 404 is ordinary; an unknown route is silent', async t => {
+test('an unmatched request is named by its path; a matched 404 is ordinary; an unknown route is silent', async t => {
   const answer = (status, template) => exchange(t, (req, res) => {
     if (template) route(req, template)
     res.writeHead(status).end()
@@ -149,7 +149,7 @@ test('unmatched requests share one operation; a matched 404 is ordinary; an unkn
     if (event) assert.equal(event.parts.length, event.unmatched ? 1 : 3)
   }
   assert.deepEqual(seen, [
-    [operation('GET', '/{unmatched}'), true, '404'], [operation('GET', '/{unmatched}'), true, '405'],
+    [operation('GET', '/orders/private-value'), true, '404'], [operation('GET', '/orders/private-value'), true, '405'],
     [operation('GET', '/orders/:id'), false, '404'], [operation('GET', '/orders/:id'), true, '405'], undefined, undefined,
   ])
 })
@@ -185,7 +185,7 @@ test('events reach the platform by default, and none do after an opt-out', async
     ], { env: { ...process.env, EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop', EMBER_HTTP_EVENTS: variable }, timeout: 10000 })
     assert.deepEqual(JSON.parse(stdout), { accepted: 1 + expected, dropped: 0, queued: 0 })
     assert.equal(platform.spans.length, 1)
-    assert.deepEqual(platform.events.map(e => [e.source, e.operation, e.unmatched]), Array(expected).fill(['http', operation('GET', '/{unmatched}'), true]))
+    assert.deepEqual(platform.events.map(e => [e.source, e.operation, e.unmatched]), Array(expected).fill(['http', operation('GET', '/missing'), true]))
     for (const event of platform.events) assert.equal(event.spanId, platform.spans[0].spanId.toString('hex'))
   }
 })

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { clientReader, type ReadClient } from './client-address.js'
-import { eventsEnabled } from './http-event.js'
+import { fingerprintReader, type ReadFingerprint } from './fingerprint.js'
+import { eventsEnabled, pathsEnabled } from './http-event.js'
 import { keepAlive, observeHttp } from './http.js'
 import { observeDatabases } from './drivers.js'
 import { observeActions } from './server-actions.js'
@@ -13,8 +14,10 @@ export type { Options }
 export function register(options: Options = {}) {
   if (sensor() || process.env.NEXT_RUNTIME === 'edge') return
   let client: ReadClient | undefined
+  let fingerprint: ReadFingerprint
   try {
     client = clientReader(options)
+    fingerprint = fingerprintReader(options)
   } catch {
     console.warn('[Ember] trustedProxies (EMBER_TRUSTED_PROXIES) must be networks such as 10.0.0.0/8; tracing disabled.')
     return
@@ -23,7 +26,9 @@ export function register(options: Options = {}) {
   if (!queue) return
   const context = new AsyncLocalStorage<Span>()
   install({ queue, context, flushLate: () => keepAlive(queue) })
-  observeHttp(queue, context, eventsEnabled(options.http), client)
+  observeHttp(queue, context, {
+    events: eventsEnabled(options.http), paths: pathsEnabled(options.unmatchedPaths), client, fingerprint,
+  })
   const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
   if (!load) return
   observeActions(load)

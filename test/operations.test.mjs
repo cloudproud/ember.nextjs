@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { once } from 'node:events'
 import { createServer, request } from 'node:http'
-import golden from './vectors/operations.json' with { type: 'json' }
+import golden from '../data/runtime/proto/vectors/operations.json' with { type: 'json' }
 import { observeHttp } from '../dist/http.js'
 import { install } from '../dist/span.js'
 import { checkCases } from './standard.mjs'
@@ -12,7 +12,7 @@ const items = []
 const queue = { enqueue(item) { items.push(structuredClone(item)) }, async forceFlush() {} }
 const context = new AsyncLocalStorage()
 install({ queue, context })
-observeHttp(queue, context, true)
+observeHttp(queue, context, { events: true })
 
 // Next.js' own match metadata, as its router leaves it. test/next.mjs checks the events of a real application.
 test('every answer Next.js can give follows the operation standard', async t => {

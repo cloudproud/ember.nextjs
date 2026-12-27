@@ -3,6 +3,7 @@ import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
 import type { ReadClient } from './client-address.js'
+import type { ReadFingerprint } from './fingerprint.js'
 import { countBody, httpEvent } from './http-event.js'
 import type { Queue } from './processor.js'
 import { active, remoteParent, Span } from './span.js'
@@ -19,6 +20,14 @@ interface NextMeta {
 interface ServerEvent {
   request: NextRequest
   response: ServerResponse
+}
+interface Capture {
+  /** Send an HTTP event beside each request's span. */
+  events?: boolean
+  /** Name an unmatched request by its path. */
+  paths?: boolean
+  client?: ReadClient
+  fingerprint?: ReadFingerprint
 }
 interface ClientEvent {
   request: ClientRequest | { origin: string | URL; method: string }
@@ -118,7 +127,7 @@ function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) =>
   } })
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, events: boolean, client?: ReadClient) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint }: Capture = {}) {
   const requests = new WeakMap<NextRequest, Current>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
@@ -127,6 +136,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
     root.method(request.method)
     const address = client?.(request)
     if (address) root.text('client.address', address)
+    fingerprint?.(request, root)
     if (request.method === 'POST') rememberAction(root, request.headers['next-action'])
     // Each dispatch (including keep-alive) replaces the context for new work.
     context.enterWith(root)
@@ -148,7 +158,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, even
     // Interception markers such as (.) are outside the platform's route alphabet.
     root.route(template?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
-    const event = size && httpEvent(root, request, response, size(), { url: url!, template, params: match?.params })
+    const event = size && httpEvent(root, request, response, size(), { url: url!, template, params: match?.params }, paths)
     if (event) queue.enqueue(event)
     keepAlive(queue, initial)
   }

@@ -30,6 +30,10 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
 **Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Tested with Next.js 15 and 16. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. In the Edge Runtime, such as in `middleware.ts`, the package does nothing: requests pass, and `traceClient` and the other calls just run your code. Static assets served entirely by a CDN do not invoke the sensor.
 
+## Upgrading from 0.11
+
+Each HTTP event now also says **the path of a request that no route matched**, what the client's software shows of itself (its user agent and the order of its header names) and how long the request took. Ember uses these to notice a scan of paths that don't exist and a client that changes its address. The platform has to support them, so upgrade the SDK after the platform. If a mistyped address in your service can hold personal data or a secret, set `EMBER_UNMATCHED_PATHS=0` before you upgrade. See [The client's software](#the-clients-software) for the other opt-out.
+
 ## Upgrading from 0.10
 
 The SDK now sends the address each request comes from, on its span and its HTTP event. Ember reads only a keyed hash of it. Before you upgrade, set `EMBER_TRUSTED_PROXIES` if a load balancer or CDN is in front of Next.js, or `EMBER_CLIENT_ADDRESS=0` to keep sending no address. See [Client addresses](#client-addresses).
@@ -50,15 +54,16 @@ If you already exported `register` and `onRequestError`, keep those exports. Set
 
 Ember observes Node HTTP requests after registration, including their duration, method and status, and correlates `fetch` (Undici) and Node HTTP/HTTPS calls with the active request. Outbound calls record the peer, method and response status, not the URL path. Work that starts within five seconds after the response, such as `after()`, still belongs to its request. Valid incoming W3C version 00 `traceparent` IDs are preserved. Ember does not change outgoing headers.
 
-Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces. It does record the [address](#client-addresses) a request came from. Query field names, types and sizes are sent only in the HTTP events below.
+Route templates and the RSC flag depend on Next.js internal match metadata. An error or not-found page keeps the template of the route that led to it; requests that match no route, or that middleware answers, have none. When unavailable, Ember omits them rather than using a raw URL. `onRequestError` records a category and the framework route template, not the exception. Ember does not collect HTTP bodies, action arguments, cookies, raw URLs or stack traces. It does record the [address](#client-addresses) a request came from and [the client's software](#the-clients-software). Query field names, types and sizes are sent only in the HTTP events below.
 
 ### HTTP events
 
 On by default. Ember sends one HTTP event per answered request beside its span, so it can also learn the structure of requests, response sizes, statuses and unmatched requests. An event holds exactly this:
 
-- a generated event ID, the start time, and the trace and span ID of the request's span;
-- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route its route is sent as `/{unmatched}`, never the path;
+- a generated event ID, the start time and duration, and the trace and span ID of the request's span;
+- the method with the route template the span reports, and whether the request was unmatched. A 405, or a 404 without a route, is unmatched; without a route the [path](#paths-without-a-route) is sent;
 - the address the request came from, unless you [turn that off](#client-addresses);
+- [what the client's software shows of itself](#the-clients-software);
 - the response status and the number of body bytes the service sent, after its own compression;
 - unless the request was unmatched, its structure:
   - the names of the route's parameters, each with its type;
@@ -69,7 +74,7 @@ A type is one of the words `empty`, `boolean`, `number`, `uuid`, `string` and, f
 
 Query field names are readable in Ember, so never put personal data or secrets in them. Names that don't look like a field name are sent as `{other}`: those with other characters than letters, digits and `_ $ . : - [ ]`, longer than 64, with five digits in a row, or that look like a generated key. So is text without `=`, such as `?text`. Next.js's own query fields (`_rsc`, `nxtP…`, `nxtI…`) are left out.
 
-An event never holds a URL, path or query value, header, cookie, request or response body, request ID or user.
+An event never holds a query string, the value of a path or query parameter, a cookie, a request or response body, a request ID or a user. Of the headers it holds the user agent and the names, not the other values.
 
 To send spans only, set `EMBER_HTTP_EVENTS=0` or pass `http: false`:
 
@@ -89,9 +94,15 @@ These requests send no event:
 - requests without a known route that end in another status than 404 or 405, such as those that middleware answers and static assets;
 - requests a CDN or the Edge Runtime answers.
 
-Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, and no value of the request is sent.
+Events follow Ember's operation standard 1.0 with structural capture: an operation is the method and the route template, or the path when no route matched, and no value of a query, path parameter or body is sent.
 
 Route parameters come from the same internal match metadata as the route template and are left out when Next.js doesn't provide them. An event doesn't tell a React Server Components response from an HTML one; the span does.
+
+#### Paths without a route
+
+A request that no route matches is named by its path, because a scan shows only in the paths it tries: `/.env`, `/backup.zip`, `/wp-admin`. It is the path the client asked for, decoded, without the query and at most 1024 bytes, also behind a `basePath`, a locale or a rewrite. **Ember stores it in readable form**, with parts that look like identifiers replaced, and never learns it as normal. No redaction rule applies to it.
+
+If a mistyped address in your service can hold personal data or a secret, set `EMBER_UNMATCHED_PATHS=0` or call `emberRegister({ unmatchedPaths: false })`; the option wins. These requests are then all sent as `/{unmatched}`, and such a scan stays unseen. Unset, empty, `1` and `true` send the path, any other value doesn't.
 
 ### Client addresses
 
@@ -114,6 +125,35 @@ On by default. Ember notices a caller that asks far too much of your service, su
 
 An option beats its variable: `emberRegister({ trustedProxies: ['10.0.0.0/8'] })`. A redaction rule `span.client.address` hides the address on spans only, so use the opt-out to send none.
 
+### The client's software
+
+On by default. A scanner can change its address with every request, but often keeps its software. The SDK sends what that shows of itself as separate pairs, in the HTTP event and on the request's span, also when events are off. It describes software, not a person: many people share one browser.
+
+| Pair | On the span | |
+|---|---|---|
+| `http.user_agent` | `user_agent.original` | The `User-Agent` header. |
+| `http.headers` | `ember.fingerprint.http.headers` | The names of the request's headers in the order received, never their values. Left out are names that differ between requests of one client, such as `cookie` and `referer`, and those that proxies add, such as `x-…`. |
+| `tls.ja4` | `ember.fingerprint.tls.ja4` | The [JA4](https://github.com/FoxIO-LLC/ja4) digest of the client's TLS handshake, when a proxy in front of the service sends one. |
+
+- **What Ember can read:** a hash of each value under your tenant's key, and on the span also its length and shape. The value itself leaves your process only inside the encrypted evidence.
+- **JA4:** Node.js doesn't show the handshake. Name the header in which your proxy sends the digest with `EMBER_JA4_HEADER` or `emberRegister({ ja4Header })`; there is none by default. The SDK reads it only from a [trusted proxy](#client-addresses), and the proxy must overwrite what a client sends under that name.
+- **Vercel and AWS Lambda:** `http.headers` is not sent. Vercel gives a function the headers in another order each time, and Lambda gets them as a JSON object. Vercel sends the JA4 digest as `x-vercel-ja4-digest`; it counts only if you also name the launcher's address as a trusted proxy.
+- **Your own:** add or replace a pair of the current request with a value that names software, never a user:
+
+  ```js
+  import { setFingerprint } from '@cloudproud/ember.nextjs/action'
+
+  setFingerprint('app.version', version)
+  ```
+
+  A key is 1 to 64 lowercase letters, digits or `._-`, a value at most 1024 bytes. Anything else is ignored. The last value of a key wins, and a request holds at most 32 pairs. Set it before the response is complete.
+
+To send none of this, redact it. The first rule is for events, the other two are for spans:
+
+```sh
+EMBER_REDACT="fingerprint, span.user_agent.original, span.ember.fingerprint.*"
+```
+
 ### Redact values
 
 The SDK can replace values with `[redacted]` in your process, before anything is hashed or sealed. Attribute names stay.
@@ -129,13 +169,13 @@ An option beats its environment variables. To set one in code, call `emberRegist
 EMBER_REDACT="span.db.*, !span.db.connection.id, span.server.address"
 ```
 
-- A rule is `span.` and an attribute name, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins. In a map or array, a rule can name the field: `span.app.config.value`, `span.app.items[].value`.
+- A rule is `span.` and an attribute name, or `fingerprint.` and the key of a pair in an event, without regard to case. `*` matches any characters, `!` keeps what it matches, and the last matching rule wins. In a map or array, a rule can name the field: `span.app.config.value`, `span.app.items[].value`.
 - Rules for other parts, such as `query.q`, `header.referer` or `body.credential.value`, are valid too, so all your services can share one `EMBER_REDACT`. `query.q` and `path.id` replace the type of that field with `[redacted]`; rules for headers and body fields change nothing here, because this SDK never sends those.
-- The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
+- The attributes worth a rule are `span.db.query.template`, `span.db.namespace`, `span.db.connection.id`, `span.server.address` and `span.server.port`. Redacted addresses and database names look the same to Ember, so it can no longer tell those peers apart. Routes, paths without a route, methods, job names, database and RPC selectors, statuses and sizes always stay readable, also in HTTP events.
 - Values under these names are redacted without any rule: names containing `pass`, `pwd`, `secret`, `token`, `apikey`, `api_key`, `api-key`, `authorization`, `cookie`, `session`, `credential`, `signature`, `jwt`, `csrf`, `xsrf`, `cvv`, `x-auth` or `x_auth`, private, access, signing and encryption keys, and the words `otp`, `totp`, `cvc` and `sig`. Keep one with `!` and its name, such as `!span.app.session.kind`. Any other name, including a generic `value`, needs a rule of its own.
 - Secrets inside a value go too: the password in a URL, `token=…` in a query or connection string, and secret fields of JSON in a string. A secret in free text without its name before it needs a rule for the attribute holding it.
 - SQL templates hold no quoted literals, numbers or comments, so the password in `ALTER USER shop PASSWORD '…'` is never sent. Unquoted words stay unless they are set under a secret name: `abc` stays in `SET app.color = abc`, not in `SET app.token = abc`. Quote such values or bind them as parameters, or remove all templates with `span.db.query.template`.
-- Routes, job names and labels are never redacted, so keep secrets out of them. A route is sent as its template: `/reset/[token]`, not the token.
+- Routes, paths without a route, job names and labels are never redacted, so keep secrets out of them. A route is sent as its template: `/reset/[token]`, not the token.
 - The identity key replaces `enduser.id` and `user.id` with the HMAC-SHA256 of `user:VALUE`, and client addresses such as `client.address` and `network.peer.address` with that of `address:VALUE`. Of these the SDK itself records only `client.address`; the address in an HTTP event is replaced the same way. Ember never receives the key, and a new key makes every identity new.
 - With invalid rules, an unusable key or an unreadable key file the SDK sends no spans or events, logs which setting it could not apply and stays inactive until a restart. The service keeps working.
 

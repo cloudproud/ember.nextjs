@@ -24,12 +24,12 @@ check-runtime: core
 lint:
 	node_modules/.bin/tsc --noEmit
 
-test:
+test: runtime
 	npm test
 	npm run test:next
 
 # The production fixture on another supported Next.js, such as NEXT=15. Leaves it in node_modules until the next npm ci.
-test-next:
+test-next: runtime
 	npm install --no-save --ignore-scripts next@$(NEXT)
 	npm run test:next
 
