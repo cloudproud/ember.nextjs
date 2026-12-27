@@ -17,10 +17,12 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "edge-light": "./dist/edge.js",
       "default": "./dist/index.js"
     },
     "./action": {
       "types": "./dist/action.d.ts",
+      "edge-light": "./dist/edge.js",
       "default": "./dist/action.js"
     }
   },
@@ -28,7 +30,7 @@
     "build": "tsc && node build.mjs",
     "prepare": "npm run build",
     "test": "npm run build && node --test test/*.test.mjs",
-    "test:next": "npm run build && node --test test/next.mjs"
+    "test:next": "npm run build && node --test test/next*.mjs"
   },
   "devDependencies": {
     "@prisma/adapter-pg": "^7.10.1",
