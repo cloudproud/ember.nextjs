@@ -28,7 +28,7 @@ A standalone sensor for self-hosted Next.js and Vercel Functions with **zero npm
 
 4. Send a request to a dynamic route and check the service instance and trace in Ember. `getStats()` from the package reports spans and HTTP events accepted by the platform, dropped or queued (including in-flight) in this runtime. It returns `undefined` if not registered. The log has `[Ember] Connected as "shop".` once the platform accepted the instance. Missing or invalid configuration logs another `[Ember]` line and leaves the service running without an active sensor.
 
-**Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Tested with Next.js 15 and 16. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. Static assets served entirely by a CDN do not invoke the sensor.
+**Runtime:** Node.js 22.3+ with worker threads and WebAssembly enabled. Tested with Next.js 15 and 16. Use the Node.js runtime for Vercel routes. This is not a browser or Next.js Edge Runtime sensor. In the Edge Runtime, such as in `middleware.ts`, the package does nothing: requests pass, and `traceClient` and the other calls just run your code. Static assets served entirely by a CDN do not invoke the sensor.
 
 ## Upgrading from 0.9
 
