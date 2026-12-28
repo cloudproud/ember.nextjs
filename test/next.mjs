@@ -173,6 +173,9 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
     if (db === 'postgresql' || db === 'mysql') {
       const template = field(s, 'db.query.template')
       assert.ok(template?.hash && !template.value)
+      const count = field(s, 'db.response.returned_rows')
+      assert.ok(count?.hash && !count.value, db)
+      assert.ok(field(s, 'db.namespace')?.hash, db)
     }
     return `${db}:${field(s, 'db.operation.name')?.value}`
   }).sort()

@@ -1,3 +1,4 @@
+import { manualDatabase } from './database.js'
 import { active, sensor, Span } from './span.js'
 
 async function runSpan<T>(span: Span, run: () => T | Promise<T>, action = false): Promise<T> {
@@ -35,18 +36,17 @@ export async function traceAction<T>(name: string, run: () => Promise<T>): Promi
   return runSpan(new Span(`action:${name}`, 1, parent), run, true)
 }
 
-type Client = { db: string; operation: string } | { rpc: string } | { queue: string }
+type Client = { db: string; operation: string; sql?: string } | { rpc: string } | { queue: string }
 const selector = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
-/** Record a database call, RPC or queue publish with static selectors. Never pass a query or arguments. */
+/** Use static selectors. For an unsupported SQL driver, pass the parameterized statement in sql, never its arguments. */
 export async function traceClient<T>(client: Client, run: () => Promise<T>): Promise<T> {
   const parent = active()
   if (!parent) return run()
   const span = new Span('client', 'queue' in client ? 4 : 3, parent)
   if ('db' in client) {
     if (!selector.test(client.db) || !selector.test(client.operation)) return run()
-    span.text('db.system.name', client.db)
-    span.text('db.operation.name', client.operation)
+    manualDatabase(span, client.db, client.operation, client.sql)
   } else if ('queue' in client) {
     if (!selector.test(client.queue)) return run()
     span.text('messaging.system', client.queue)

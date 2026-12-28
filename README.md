@@ -216,13 +216,22 @@ Ember automatically observes supported drivers under an active request. It uses 
 
 Database spans include system, recognized operation, timing, outcome and available peer metadata, including unix sockets. A failed `pg` or pooled `mysql2` connection attempt is a failed database span. For PostgreSQL and MySQL the shared Ember SQL parser normalizes statements up to 8 KiB before enqueue. Oversized or incomplete statements omit the template. The platform sees a keyed template hash and sealed evidence, not readable SQL. Ember does not collect bound parameters, results, MongoDB documents or Redis arguments. Database, peer and connection identifiers are not readable selectors.
 
-For unsupported clients, RPC or queue publishes (`{ queue: 'kafka' }`), `traceClient` accepts static selectors. A manual database span suppresses nested automatic database spans:
+Use static selectors for RPC and queue calls, such as `traceClient({ rpc: 'grpc' }, () => loadOrder(id))` and `traceClient({ queue: 'kafka' }, () => publish(order))`.
 
-```ts
+For `pg` and `mysql2`, use the automatic spans. In an investigation, look for `db.query.template` and the available database and peer attributes. When the driver supplies a count, `db.response.returned_rows` tells you how many rows a SELECT returned and `db.response.affected_rows` how many rows a write affected. The SDK doesn't send row contents. To remove templates or counts before sealing, set `EMBER_REDACT=span.db.query.template,span.db.response.*`.
+
+If you already wrap a call in `traceClient`, the first SQL query with the same system and operation adds its details to the wrapper. Other SQL queries get separate spans. For a driver the SDK can't observe, pass the parameterized statement as `sql` and bind values only in your driver call:
+
+```js
 import { traceClient } from '@cloudproud/ember.nextjs/action'
 
-const order = await traceClient({ db: 'postgresql', operation: 'SELECT' }, () => loadOrder(id))
+export function loadOrder(client, id) {
+  const sql = 'SELECT status FROM orders WHERE id = $1'
+  return traceClient({ db: 'postgresql', operation: 'SELECT', sql }, () => client.query(sql, [id]))
+}
 ```
+
+Use `postgresql`, `mysql` or `mariadb` and a static operation matching the SQL command. Without a driver hook or `sql`, the span has only the selectors, timing and outcome. The SDK sends a normalized template, never the original statement as a fallback. Identifiers remain in the template, so keep secrets out of table and column names.
 
 The SDK enqueues locally (4 MiB or 8192 spans and events, including the batch in flight). The worker uses OTLP protobuf only as the local input format for the shared WASM core. It registers with `/v1/instances` and posts only signed, sealed batches to `/v1/capture`. No raw fallback on enrollment or sealing failure. Retries reuse sealed bytes and the idempotency key. When the runtime exposes a request `waitUntil` hook, Ember requests up to four seconds to flush after the response. Queue saturation, short-lived functions and shutdown can lose spans. Nothing is spooled to disk.
 

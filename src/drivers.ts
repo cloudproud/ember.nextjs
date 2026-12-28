@@ -9,10 +9,11 @@ interface Notification {
   database?: string
   serverAddress?: string
   serverPort?: number
+  result?: unknown
 }
 
 function observeChannel(channel: string, mysql: boolean) {
-  const pending = new WeakMap<object, (failed: boolean) => void>()
+  const pending = new WeakMap<object, (failed: boolean, result?: unknown) => void>()
   subscribe(`tracing:${channel}:start`, message => {
     if (insideDriver()) return
     const event = message as Notification
@@ -30,7 +31,7 @@ function observeChannel(channel: string, mysql: boolean) {
     const finish = pending.get(message as object)
     if (!finish) return
     pending.delete(message as object)
-    finish(failed)
+    finish(failed, mysql && !failed ? (message as Notification).result : undefined)
   }
   subscribe(`tracing:${channel}:error`, event => end(event, true))
   subscribe(`tracing:${channel}:asyncStart`, event => end(event, false))

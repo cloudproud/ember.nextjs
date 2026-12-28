@@ -1,3 +1,4 @@
+import { traceClient } from '@cloudproud/ember.nextjs/action'
 import pg from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
 import mysql from 'mysql2/promise'
@@ -10,7 +11,8 @@ export default function Page() {
     const client = new pg.Client(process.env.TEST_PG)
     await client.connect()
     try {
-      const { rows } = await client.query('SELECT $1::text AS result', [form.get('order')])
+      const { rows } = await traceClient({ db: 'postgresql', operation: 'SELECT' }, () =>
+        client.query('SELECT $1::text AS result', [form.get('order')]))
       await fetch(process.env.INVENTORY_URL, { method: 'POST', body: rows[0].result })
     } finally {
       await client.end()
