@@ -16,6 +16,8 @@ async function fill({ postgres, mysql: mariadb }) {
   const client = new pg.Client(postgres)
   await client.connect()
   await client.query(`create table users (id bigint, role text, practice_id uuid, password text);
+    create table posts (id int, user_id bigint);
+    insert into posts values (3, ${doctor});
     create table letters (id int, doctor_id bigint, practice_id uuid, state text, body text);
     insert into users values (${doctor}, 'doctor', '${key}', 'hunter2'), (${other}, 'doctor', '${key}', 'hunter2');
     insert into letters values (1, ${doctor}, '${key}', 'concept', 'private-value')`)
@@ -50,8 +52,9 @@ test('packed Next.js: route handlers, pages and server actions say who gets whic
   const form = new FormData()
   form.set(page.match(/name="(\$ACTION_ID_[^"]+)"/)[1], '')
   await ask('/drafts', doctor, { method: 'POST', headers: { origin: base }, body: form })
-  for (let i = 0; platform.observations.length < 5 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50))
-  assert.equal(platform.observations.length, 5)
+  assert.deepEqual(JSON.parse(await ask('/posts', doctor)), [{ post: 3, author: Number(doctor), by: Number(doctor) }])
+  for (let i = 0; platform.observations.length < 6 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(platform.observations.length, 6)
 
   // Only the person's id is in the encrypted evidence, once: it is the event's principal.
   const events = platform.openedEvents.map((text, i) => text.replace(platform.sentEvents[i].principal || ' ', ''))
@@ -61,7 +64,7 @@ test('packed Next.js: route handlers, pages and server actions say who gets whic
   for (const event of platform.sentEvents) assert.equal(event.access, undefined)
   checkEvents(t, platform.sentEvents)
 
-  const [own, second, third, drafts, sign] = platform.observations
+  const [own, second, third, drafts, sign, posts] = platform.observations
   const [nobody, foreign] = second.access ? [third, second] : [second, third]
   assert.deepEqual([nobody.access, nobody.principalHash], [null, ''])
   assert.ok(own.principalHash && own.principalHash !== foreign.principalHash && own.principalHash === drafts.principalHash)
@@ -74,6 +77,10 @@ test('packed Next.js: route handlers, pages and server actions say who gets whic
     assert.deepEqual(access.claims, [{ name: 'view-letter', allowed, kind: 'letters' }])
     assert.equal(access.partial, false)
   }
+  // A join of Drizzle: each column by its own table, also two with one name.
+  const joined = posts.access.touched.find(({ kind }) => kind === 'posts')
+  assert.deepEqual([joined.columns, joined.count, posts.access.partial], [['id', 'users_id', 'user_id'], '1', false])
+  assert.deepEqual(same(posts.access, joined, 'users_id'), ['id'])
   // Next.js bundles mysql2, which then only shows rows: of a join they could be anybody's.
   const memos = drafts.access.touched.filter(({ kind }) => kind === 'memos')
   assert.deepEqual(touched({ touched: memos }), [
