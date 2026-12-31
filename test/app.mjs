@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -17,6 +17,8 @@ export function build(fixture) {
   mkdirSync(target, { recursive: true })
   const archive = execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', resolve(cwd, 'node_modules')], { encoding: 'utf8' }).trim()
   execFileSync('tar', ['xzf', resolve(cwd, 'node_modules', archive), '-C', target, '--strip-components=1'])
+  // Webpack takes a package with the same version from its cache, also when the SDK was changed.
+  rmSync(resolve(cwd, '.next'), { recursive: true, force: true })
   execFileSync(process.execPath, [next, 'build'], { cwd, env, stdio: 'inherit' })
   return cwd
 }

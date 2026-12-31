@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -18,6 +18,8 @@ test('packed Next.js: Edge middleware and routes keep working, and Node.js reque
   const platform = await edge(t)
   const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1', EMBER_KEY: platform.key, EMBER_SERVICE_NAME: 'shop' }
   delete env.VERCEL
+  // Webpack takes a package with the same version from its cache, also when the SDK was changed.
+  rmSync(resolve(cwd, '.next'), { recursive: true, force: true })
   execFileSync(process.execPath, [next, 'build'], { cwd, env, stdio: 'inherit' })
   const child = spawn(process.execPath, [next, 'start', '--port', '0'], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => { child.kill() })
