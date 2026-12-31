@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { accessTables } from './access.js'
 import { clientReader, type ReadClient } from './client-address.js'
 import { fingerprintReader, type ReadFingerprint } from './fingerprint.js'
 import { eventsEnabled, pathsEnabled } from './http-event.js'
@@ -28,6 +29,7 @@ export function register(options: Options = {}) {
   install({ queue, context, flushLate: () => keepAlive(queue) })
   observeHttp(queue, context, {
     events: eventsEnabled(options.http), paths: pathsEnabled(options.unmatchedPaths), client, fingerprint,
+    tables: accessTables(options),
   })
   const load = process.getBuiltinModule?.('node:module').createRequire(`${process.cwd()}/package.json`)
   if (!load) return

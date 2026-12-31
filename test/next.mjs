@@ -3,18 +3,10 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { build, start } from './app.mjs'
 import { edge } from './edge.mjs'
 import { checkEvents } from './standard.mjs'
-import { mkdirSync, rmSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { createRequire } from 'node:module'
-import { createInterface } from 'node:readline'
-
-const next = createRequire(import.meta.url).resolve('next/dist/bin/next')
-const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' }
-delete env.VERCEL
-delete env.EMBER_KEY
 
 function databases(t) {
   const password = randomBytes(18).toString('hex')
@@ -32,35 +24,8 @@ function databases(t) {
   }
 }
 
-// Install the packed SDK in a fixture and build it.
-function build(t, fixture) {
-  const cwd = resolve('test', fixture)
-  const target = resolve(cwd, 'node_modules/@cloudproud/ember.nextjs')
-  mkdirSync(target, { recursive: true })
-  const archive = execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], { encoding: 'utf8' }).trim()
-  t.after(() => rmSync(archive, { force: true }))
-  execFileSync('tar', ['xzf', archive, '-C', target, '--strip-components=1'])
-  execFileSync(process.execPath, [next, 'build'], { cwd, env, stdio: 'inherit' })
-  return cwd
-}
-
-async function start(t, cwd, settings) {
-  const child = spawn(process.execPath, [next, 'start', '--hostname', '0.0.0.0', '--port', '0'], {
-    cwd, stdio: ['ignore', 'pipe', 'inherit'], env: { ...env, EMBER_SERVICE_NAME: 'shop', ...settings },
-  })
-  t.after(() => { child.kill() })
-  let base
-  for await (const line of createInterface({ input: child.stdout })) {
-    const port = line.match(/Local:.*?:(\d+)/)?.[1]
-    if (port) base = `http://127.0.0.1:${port}`
-    if (line.includes('Ready in')) break
-  }
-  assert.ok(base, 'Next.js did not start')
-  return base
-}
-
 test('packed Next.js: automatic form and fetch actions, databases and HTTP calls', { timeout: 240000 }, async t => {
-  const cwd = build(t, 'fixture')
+  const cwd = build('fixture')
   let saved
   const received = Promise.withResolvers()
   const post = s => s.kind === 2 && s.attributes.some(a => a.key === 'http.request.method' && a.value === 'POST')
@@ -184,7 +149,7 @@ test('packed Next.js: automatic form and fetch actions, databases and HTTP calls
 })
 
 test('an unmatched request keeps the path its client asked for through basePath, locales and rewrites', { timeout: 120000 }, async t => {
-  const cwd = build(t, 'fixture-paths')
+  const cwd = build('fixture-paths')
   const { key, events } = await edge(t)
   const base = await start(t, cwd, { EMBER_KEY: key })
   const paths = ['/none', '/shop/none', '/shop/nl/none', '/shop/moved', '/shop/rewritten', '/shop/caf%C3%A9', '/shop/_next/data/old/none.json', '/shop/a.rsc']

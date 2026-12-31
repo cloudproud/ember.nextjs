@@ -1,6 +1,8 @@
 import { manualDatabase } from './database.js'
 import { active, sensor, Span } from './span.js'
 
+export { claim, recordStatement, setPerson } from './access.js'
+
 async function runSpan<T>(span: Span, run: () => T | Promise<T>, action = false): Promise<T> {
   const { queue, context } = sensor()!
   let failed = false

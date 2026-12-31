@@ -8,6 +8,9 @@ export const getStats: typeof sensor.getStats = () => undefined
 export const onRequestError: typeof sensor.onRequestError = () => {}
 
 export const setFingerprint: typeof actions.setFingerprint = () => {}
+export const setPerson: typeof actions.setPerson = () => {}
+export const claim: typeof actions.claim = () => {}
+export const recordStatement: typeof actions.recordStatement = () => {}
 export const traceAction: typeof actions.traceAction = async (_name, run) => run()
 export const traceClient: typeof actions.traceClient = async (_client, run) => run()
 export const traceJob: typeof actions.traceJob = async (_name, run) => run()
