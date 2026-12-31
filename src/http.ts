@@ -2,6 +2,7 @@ import type { AsyncLocalStorage } from 'node:async_hooks'
 import { subscribe } from 'node:diagnostics_channel'
 import type { EventEmitter } from 'node:events'
 import { IncomingMessage, type ClientRequest, type ServerResponse } from 'node:http'
+import { Access, attempt } from './access.js'
 import type { ReadClient } from './client-address.js'
 import type { ReadFingerprint } from './fingerprint.js'
 import { countBody, httpEvent } from './http-event.js'
@@ -28,6 +29,8 @@ interface Capture {
   paths?: boolean
   client?: ReadClient
   fingerprint?: ReadFingerprint
+  /** The tables a framework keeps for itself. Without it nothing is noted of who got which records. */
+  tables?: ReadonlySet<string>
 }
 interface ClientEvent {
   request: ClientRequest | { origin: string | URL; method: string }
@@ -127,7 +130,7 @@ function watchMatch(request: NextRequest, matched: (match: NextMeta['match']) =>
   } })
 }
 
-export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint }: Capture = {}) {
+export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { events, paths = true, client, fingerprint, tables }: Capture = {}) {
   const requests = new WeakMap<NextRequest, Current>()
   function begin(request: NextRequest) {
     if (requests.has(request)) return
@@ -159,7 +162,10 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { ev
     root.route(template?.replace(/[^A-Za-z0-9_./{}:*$[\]-]/g, '_'), request[nextMeta]?.isRSCRequest)
     root.finish(queue, !response.writableFinished, response.headersSent ? response.statusCode : undefined)
     const event = size && httpEvent(root, request, response, size(), { url: url!, template, params: match?.params }, paths)
-    if (event) queue.enqueue(event)
+    const { access } = root
+    root.access = undefined
+    const noted = attempt(() => access?.finish())
+    if (event) queue.enqueue(event.unmatched ? event : { ...event, ...noted })
     keepAlive(queue, initial)
   }
   function observe(event: ServerEvent) {
@@ -170,6 +176,7 @@ export function observeHttp(queue: Queue, context: AsyncLocalStorage<Span>, { ev
       if (events) {
         current.url = event.request.url
         current.size = countBody(event.response)
+        if (tables) current.root.access = new Access(tables)
       }
     }
     event.response.once('close', () => {
