@@ -5,6 +5,7 @@ import pg from 'pg'
 import { build, start } from './app.mjs'
 import { databases } from './databases.mjs'
 import { edge } from './edge.mjs'
+import { checkEvents } from './standard.mjs'
 
 // Nothing of these may leave the process.
 const key = '018e8a56-45dd-78e1-b18b-c3d41584c76c'
@@ -27,8 +28,9 @@ async function fill({ postgres, mysql: mariadb }) {
 
 const touched = access => access.touched.map(({ did, kind, count, columns, given }) => [did, kind, Number(count), columns.slice(0, given), columns.slice(given)])
 /** The columns of the person that the first record's `name` is the same as. */
-function same(access, { columns, cells, values }, name) {
-  return values[cells[columns.indexOf(name)] - 1].same.map(place => access.who[place].name)
+function same({ who }, { columns, cells, same }, name) {
+  const places = same[cells[columns.indexOf(name)] - 1]
+  return who.filter((_, place) => places >> place & 1).map(trait => trait.name)
 }
 
 test('packed Next.js: route handlers, pages and server actions say who gets which records', { timeout: 240000 }, async t => {
@@ -57,6 +59,7 @@ test('packed Next.js: route handlers, pages and server actions say who gets whic
     for (const secret of secrets) assert.ok(!text.includes(secret), secret)
   }
   for (const event of platform.sentEvents) assert.equal(event.access, undefined)
+  checkEvents(t, platform.sentEvents)
 
   const [own, second, third, drafts, sign] = platform.observations
   const [nobody, foreign] = second.access ? [third, second] : [second, third]
